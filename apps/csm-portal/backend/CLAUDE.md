@@ -149,6 +149,17 @@ Two routes on `TeamHandler`, all backed by entity-service's own `team.chat_webho
   prompt to set the new lead's phone number in the same flow (`PATCH /users/{id}` above) if none is
   on file.
 
+## ABT case alert spaces (/team-schedule/abt-alerts/rules)
+
+Separate from the team Chat space above. Each space gets one CRE ABT's cases, or every ABT's
+(`teamKey` empty), for the alerts it ticks (each with its own severities and SLA levels), through its own webhook; an ABT may
+have any number of spaces. `ABTAlertRulesHandler` is a pass-through on `PermView` (list) /
+`PermWrite` (create, change, delete, test). entity-service decides who may (whoever manages CRE's
+alert settings), so nothing is re-checked here. Bodies are rebuilt from the known fields, and
+entity-service's 400/403/404/409/429 reasons pass through `CaseAlertSettingsHandler.forward`. The
+webhook URL is never logged or returned (only a hint). csm-notification-service's runtime read,
+which carries the URLs, is not proxied.
+
 ## Listing time card approvers via SCIM (GET /users/time-card-approvers)
 
 Who may approve a time card is granted by real Asgardeo role membership (see `AUTH_TIMECARD_APPROVER_ROLES`
