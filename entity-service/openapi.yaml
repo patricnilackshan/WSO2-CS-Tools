@@ -16742,6 +16742,247 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /team-schedule/abt-alerts/rules:
+    get:
+      summary: List the ABT case alert spaces.
+      description: >
+        Every space and the CRE ABTs a space may be for. A webhook URL is never
+        returned, only its hint.
+      operationId: listABTAlertRules
+      responses:
+        "200":
+          description: The spaces.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRulesResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Not an internal caller, no user token, or not one of the people who manage CRE's alert settings (a CRE rota admin, the CRE or CS head, an admin)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      summary: Add an ABT case alert space.
+      description: >
+        teamKey, options (at least one) and webhookUrl are required; teamKey
+        is one CRE ABT, or empty for every ABT. An ABT may have any number of
+        spaces.
+      operationId: createABTAlertRule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateABTAlertRuleRequest'
+      responses:
+        "201":
+          description: The space as saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRule'
+        "400":
+          description: A missing or invalid field, or a webhook URL that is not a Google Chat incoming webhook.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Not an internal caller, no user token, or not one of the people who manage CRE's alert settings (a CRE rota admin, the CRE or CS head, an admin)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/abt-alerts/rules/{ruleId}:
+    patch:
+      summary: Change an ABT case alert space.
+      description: >
+        An absent field keeps its value; an absent or empty webhookUrl keeps the
+        saved URL. A new URL clears the last test. A body with none of teamKey,
+        options or a non-empty webhookUrl is refused with 400.
+      operationId: updateABTAlertRule
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The space.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveABTAlertRuleRequest'
+      responses:
+        "200":
+          description: The space as saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRule'
+        "400":
+          description: A missing or invalid field, or a space id that is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Not an internal caller, no user token, or not one of the people who manage CRE's alert settings (a CRE rota admin, the CRE or CS head, an admin)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete an ABT case alert space.
+      operationId: deleteABTAlertRule
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The space.
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          description: The space id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Not an internal caller, no user token, or not one of the people who manage CRE's alert settings (a CRE rota admin, the CRE or CS head, an admin)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/abt-alerts/rules/{ruleId}/test:
+    post:
+      summary: Send a test card to an ABT case alert space.
+      description: >
+        Posts a short card to the space's saved webhook URL now and records
+        whether Google Chat took it. One test per space every two minutes.
+      operationId: sendABTAlertTestCard
+      parameters:
+        - name: ruleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The space.
+      responses:
+        "200":
+          description: The test's outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CaseAlertTestCardResponse'
+        "400":
+          description: The space id is not a UUID.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "401":
+          description: No user token and not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "Not an internal caller, no user token, or not one of the people who manage CRE's alert settings (a CRE rota admin, the CRE or CS head, an admin)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "404":
+          description: No such space.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "409":
+          description: The space has no webhook URL saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "429":
+          description: A test card was sent less than two minutes ago.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /team-schedule/abt-alerts/runtime:
+    get:
+      summary: Read the ABT case alert spaces with their webhook URLs.
+      description: >
+        For csm-notification-service: every space that has a URL, with its
+        ABT's display name, or every ABT's for an all-ABT space. A service
+        credential only (narrowed by CASE_ALERTS_RUNTIME_CLIENT_IDS when set);
+        a person is refused.
+      operationId: getABTAlertRuntime
+      responses:
+        "200":
+          description: The spaces.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ABTAlertRuntime'
+        "401":
+          description: Not an authorized internal client.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: "A person's token, or a client not on CASE_ALERTS_RUNTIME_CLIENT_IDS."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /groups/search:
     post:
       summary: Search groups.
@@ -35723,6 +35964,100 @@ components:
       properties:
         lastTestStatus: { type: string, enum: [delivered, failed] }
         lastTestAt: { type: string, format: date-time }
+    ABTAlertTeam:
+      type: object
+      required: [key, name]
+      properties:
+        key: { type: string }
+        name: { type: string }
+    ABTAlertOption:
+      type: object
+      required: [kind, severities, slaLevels]
+      description: One alert a space takes. Severities apply to case alerts only (empty is every severity); SLA levels to SLA alerts only.
+      properties:
+        kind:
+          type: string
+          enum: [case_new, case_wow, case_severity_changed, case_sla, security_report_new, security_report_wow, security_report_sla, escalation]
+        severities:
+          type: array
+          items: { type: string, enum: [S0, S1, S2, S3, S4] }
+        slaLevels:
+          type: array
+          items: { type: integer, enum: [50, 75, 100] }
+    ABTAlertOptionInput:
+      type: object
+      required: [kind]
+      description: An ABTAlertOption in a request; an absent list is empty.
+      properties:
+        kind:
+          type: string
+          enum: [case_new, case_wow, case_severity_changed, case_sla, security_report_new, security_report_wow, security_report_sla, escalation]
+        severities:
+          type: array
+          items: { type: string, enum: [S0, S1, S2, S3, S4] }
+        slaLevels:
+          type: array
+          items: { type: integer, enum: [50, 75, 100] }
+    ABTAlertRule:
+      type: object
+      required: [id, team, options, hasWebhook, updatedBy, updatedOn]
+      properties:
+        id: { type: string, format: uuid }
+        team:
+          nullable: true
+          description: The CRE ABT whose cases the space gets; null for every ABT.
+          allOf: [{ $ref: '#/components/schemas/ABTAlertTeam' }]
+        options:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertOption' }
+        hasWebhook: { type: boolean }
+        webhookHint: { type: string }
+        webhookSetAt: { type: string, format: date-time }
+        webhookSetBy: { type: string }
+        lastTestAt: { type: string, format: date-time }
+        lastTestStatus: { type: string, enum: [delivered, failed] }
+        updatedBy: { type: string }
+        updatedOn: { type: string, format: date-time }
+    ABTAlertRulesResponse:
+      type: object
+      required: [rules, abtTeams]
+      properties:
+        rules:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertRule' }
+        abtTeams:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertTeam' }
+    SaveABTAlertRuleRequest:
+      type: object
+      properties:
+        teamKey: { type: string, description: 'A CRE ABT key; empty for every ABT.' }
+        options:
+          type: array
+          items: { $ref: '#/components/schemas/ABTAlertOptionInput' }
+        webhookUrl: { type: string, maxLength: 2048, writeOnly: true, description: 'Write-only.' }
+    CreateABTAlertRuleRequest:
+      allOf:
+        - $ref: '#/components/schemas/SaveABTAlertRuleRequest'
+        - type: object
+          required: [teamKey, options, webhookUrl]
+    ABTAlertRuntime:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          items:
+            type: object
+            required: [id, name, teams, options, webhookUrl]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              teams: { type: array, items: { type: string } }
+              options:
+                type: array
+                items: { $ref: '#/components/schemas/ABTAlertOption' }
+              webhookUrl: { type: string }
     CaseAlertRuntimeSettings:
       type: object
       required: [revision, rooms, routes, values]

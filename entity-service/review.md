@@ -21,6 +21,9 @@ failure class turns up during review that isn't on this list, add it here in the
 - [ ] New/changed endpoint has an access-control check — route-level permission, or an in-handler
       check if the route is shared across audiences. Don't assume the route floor alone is enough.
 - [ ] New behavior has a test exercising it, not just a happy-path smoke test.
+- [ ] A live-database test (`ENTITY_TEST_DATABASE_URL`) deletes only the rows it created, when it
+      ends: the ABT spaces test cleared every saved space at start and left its fixture teams, and a
+      run against the local stack put "Abtfix" ABTs in CSM Portal's dropdown.
 - [ ] If this diff introduces a new convention/pattern/gotcha, `CLAUDE.md` is updated in the same
       PR — don't leave the next reader to rediscover it. Keep the addition short.
 - [ ] `gosec -fmt=text ./...` and `govulncheck ./...` both clean before opening the PR (`GOTOOLCHAIN=auto`
@@ -45,6 +48,9 @@ failure class turns up during review that isn't on this list, add it here in the
       columns are unchanged or only added to. A removal/rename/tightening needs a stated migration plan.
 - [ ] Methods, variables and types are named for what they mean (`caseID`, `fetchOpenCases` — not
       `id2`, `doStuff`) and follow Go idiom (MixedCaps, no package-name stutter).
+- [ ] A new route is in `openapi.yaml` (`routes_contract_test.go` fails otherwise) and the file still
+      parses as YAML. The contract test reads paths only, so an unquoted `: ` in a description passed it
+      while breaking the document.
 
 ## Nullability / scanning
 
@@ -87,11 +93,18 @@ failure class turns up during review that isn't on this list, add it here in the
       with a later statement using the new value).
 - [ ] A migration that defines or touches an RLS policy goes in the `1NNNNN_*.sql` track, not the
       4-digit sequence.
+- [ ] A table registered with `register_audit` (0295) is written in a transaction that sets
+      `app.audit_actor`. `nameTheActor` sets only the Team Schedule's `app.actor`, so the field-level
+      log would name the database role. A table holding a secret is `exclude_from_audit`ed, not left
+      unregistered.
 - [ ] A SQL function that deletes data on a schedule (`audit_delete_expired_partitions`) refuses an argument that would
       delete everything (a retention of 0 or less put the cutoff in the future), and a test pins its boundary
       (a partition ending exactly at the cutoff goes, the next one stays).
 - [ ] Renaming an already-applied migration file is never done — the filename is the identity; a
       rename makes it look new and re-run from scratch.
+- [ ] A migration's content is changed in place only while it has never left the branch. A database
+      that already ran it keeps the old shape silently (`CREATE TABLE IF NOT EXISTS` skips); reshaping
+      0303 (now 0311) before its first push meant converting the local database by hand.
 
 ## Access / security
 
@@ -161,3 +174,13 @@ failure class turns up during review that isn't on this list, add it here in the
       it was processed: a redelivered fire stamped late sorts after the resolve that cleared it.
 - [ ] Text from an outside payload is cleaned of NUL characters and invalid UTF-8 before it reaches a `text` or `jsonb`
       column; otherwise one bad field makes the database refuse the whole batch, and the good alerts with it.
+- [ ] An update that writes a row and its secret table (a webhook URL) does both in one `inTx`;
+      two transactions leave the new fields saved and the old URL in place when the second fails.
+- [ ] An update re-validates a reference (a team key) only when it changes; re-checking the saved
+      value locks the row for good once a sync reclassifies what it points at.
+- [ ] A create that leaves out a scope field (a team key) is refused, not read as the widest
+      scope: an ABT space created without `teamKey` would have taken every ABT's cases.
+- [ ] Two screens guarded by the same right call one function for it (`managesCREAlerts`), not
+      copies that a later change to one silently splits.
+- [ ] A severity added to a case.* payload goes through `eventSeverity`, not `cv.Severity`; the ABT
+      fields on `case.status_changed` read it raw and sent a service request's internal severity.

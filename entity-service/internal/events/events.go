@@ -277,6 +277,15 @@ type StatusChangedPayload struct {
 	// them.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// Team (the CRE team's display name, as on CaseCreatedPayload.Team),
+	// Severity, CaseType (both uppercase), Product and ProjectName route and
+	// fill the card for ABT case alert spaces. csm-notification-service
+	// decodes strictly, so it must be deployed with these fields first.
+	Team        string `json:"team,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	Product     string `json:"product,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // CaseAssignedPayload is the Payload shape for TypeCaseAssigned — mirrors
@@ -391,6 +400,11 @@ type SeverityChangedPayload struct {
 	SRETeamID   string   `json:"sreTeamId,omitempty"`
 	SRETeamName string   `json:"sreTeamName,omitempty"`
 	Recipients  []string `json:"recipients"`
+	// ProjectName is shown on ABT case alert cards, and CaseType keeps an
+	// engagement's or service request's change off them. Same deploy order
+	// as StatusChangedPayload's ABT fields.
+	ProjectName string `json:"projectName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
 }
 
 // CaseTypeChangedPayload is the Payload shape for TypeCaseTypeChanged. No

@@ -533,7 +533,7 @@ synchronous with a bounded timeout, and failures are recorded in `event_publish_
 | `ESCALATION_EL2_PRODUCT_EMAIL_DEFAULT` | No | none | Single EL2 recipient for any other product. | `<email>` |
 | `CASE_ALERTS_SECRET_KEY` | No | none | Base64 of 32 bytes. Only needed to open chat-room URLs saved sealed by an earlier migration. Secret. | `<base64-32-bytes>` |
 | `CASE_ALERTS_SECRET_KEY_ID` | No | `1` | Key id stored beside each sealed URL. | `1` |
-| `CASE_ALERTS_RUNTIME_CLIENT_IDS` | No | none | Comma-separated service client ids allowed to read case alert settings including webhook URLs. Unset means any internal service client may. | `<service-client-id>` |
+| `CASE_ALERTS_RUNTIME_CLIENT_IDS` | No | none | Comma-separated service client ids allowed to read case alert settings including webhook URLs. Also narrows `GET /team-schedule/abt-alerts/runtime` (ABT case alert spaces with their URLs). Unset means any internal service client may. | `<service-client-id>` |
 | `CASE_ALERTS_ENVIRONMENT` | No | none | Label shown in the alert settings UI. | `staging` |
 
 ### GitHub integration (optional)
