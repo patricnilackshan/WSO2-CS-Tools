@@ -429,6 +429,20 @@ services:
     ports:
       - "127.0.0.1:8082:8080"
 
+  # LOCAL DEV ONLY. Like csm-portal-gateway-shim, for csm-notification-service's
+  # calls to entity-service: copies `Authorization: Bearer` into `x-jwt-assertion`,
+  # which entity-service needs to treat a caller as internal (Choreo's gateway adds
+  # it in production). No host port: only other containers call it.
+  entity-service-gateway-shim:
+    build:
+      context: ./scripts/csm-compose/gateway-shim
+      dockerfile: ../../../docker/local/gateway-shim.Dockerfile
+    depends_on:
+      - entity-service
+    environment:
+      PORT: "8080"
+      UPSTREAM_URL: http://entity-service:8080
+
   csm-portal-webapp:
     build:
       context: .
@@ -592,7 +606,7 @@ services:
         condition: service_healthy
       kafka-topics-init:
         condition: service_completed_successfully
-      entity-service:
+      entity-service-gateway-shim:
         condition: service_started
     environment:
       EVENT_HUB_BROKER: kafka:9094
@@ -603,7 +617,10 @@ services:
       # incident.special_ops_alert among others).
       SRE_EVENT_HUB_TOPIC: sre-events
       SSL_CERT_FILE: /certs/ca.crt
-      CUSTOMER_ENTITY_BASE_URL: http://entity-service:8080
+      # Via the shim: called directly, every internal-only read is a 401.
+      CUSTOMER_ENTITY_BASE_URL: http://entity-service-gateway-shim:8080
+      # Unset, case links are relative and cards show the case reference unlinked.
+      CSM_PORTAL_WEB_BASE_URL: http://localhost:3001
       OAUTH2_CLIENT_ID: csm-notification-service-dev-client
       OAUTH2_CLIENT_SECRET: dev-secret
       OAUTH2_TOKEN_URL: http://mock-oidc:9100/oauth2/token
