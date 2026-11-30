@@ -302,6 +302,76 @@ deployment actually runs on when something goes wrong:
   truth for where a given team's alerts currently go, but the static file
   is always the guaranteed fallback the service can never be left without.
 
+#### 2.1.9 ABT case alert rules: extra posts to the spaces CRE chooses
+
+In addition to every route above, the people who manage CRE's alert
+settings can save **ABT case alert spaces** in CSM Portal (Alert Settings,
+CRE), called rules here. A rule is for one ABT team or every ABT team, has
+one chat space, and ticks the alerts it takes:
+
+- cases: new, WoW (entering Waiting on WSO2, or reopened), severity changes
+  and SLA alerts, each with its own severity filter (S0–S4, none means all);
+- security reports: new, WoW and SLA alerts, with no severity filter;
+- escalations, at every level and severity.
+
+An SLA alert also names the checkpoints it posts at (50%, 75%, 100%). An ABT
+may have any number of rules. The core entity service hands over an
+every-ABT rule with every ABT's name listed, so it matches like a rule that
+names them all. Each alert matching a rule gets one extra card in that
+rule's space.
+
+Every ABT card has one compact layout: a coloured heading saying what
+happened, then the team, severity, product · project, and the case
+reference linking to CSM Portal with the case title beneath it. Headings are
+"New Case" and "New Security Report" (blue), WoW (amber) and Reopened
+(blue), the colours CSM Portal gives those states, "Severity Raised" and
+"Escalated" (orange), "Severity Lowered" and "Severity Changed" (no colour),
+and "Response SLA at Risk · 75%" (orange) or "Response SLA Violated · 100%"
+(red). A security report's WoW, Reopened, escalation and SLA headings start
+with "Security Report", so it is told apart from a case. The SLA card shows the
+product the SLA clock keeps (the deployed product's name) and no project.
+
+Neither portal moves a case into Reopened today (Reject Solution sets
+Waiting on WSO2, and a closed case's follow-up is a new case), so the
+Reopened card fires only if a `case.status_changed` event carries that
+state.
+
+- A rule matches the case's CRE team name, ignoring letter case. A severity
+  change passes when its old or its new severity is in the filter. A case
+  of unknown severity is not filtered out.
+- A new case posts at every severity, S4 included; the monitoring space's
+  low-severity skip (section 2.1.2) applies to that space only.
+  Engagements, service requests and announcements never get an ABT card of
+  any kind. A security report's escalation is headed "Security Report
+  Escalated".
+- The core entity service publishes `case.status_changed`,
+  `case.severity_changed` and `case.created` only when the case has email
+  recipients, and `case.escalated` only when the escalation's notification
+  list has a WSO2 recipient, so without them there is no WoW,
+  severity-change, new-case or escalation card.
+- Rules pointing at the same Chat space (the same space id, whatever the
+  webhook's key and token) give one card there. The space keeps every
+  webhook it was saved with: when one is revoked (Chat answers 403 or 404),
+  the card goes through the next.
+- A security report's severity change gets no ABT card; security reports
+  have no severity-change alert.
+- Rules load from the core entity service on the team-space refresh
+  (five minutes by default), so a saved change can take that long to
+  apply; a failed load keeps the rules already loaded. With no rule saved,
+  nothing changes. The feature has a killswitch, `ABT_CASE_ALERTS_ENABLED`.
+  ABT SLA cards also follow `SLA_EMAIL_SENDING_ENABLED`: like the shared SLA
+  card, none is sent when it is `false`.
+- Each rule's space is its own delivery: a retry caused by email or another
+  space never reposts a card that already went out, and a failed card is
+  retried with the event. A space that rejects the card for good (deleted,
+  or its webhook revoked) is logged and not retried, so it never holds up
+  or resends the event's email; like Incident Monitor, its card is lost.
+  An event's spaces are posted at once, at most eight in flight, within 15
+  seconds in all, so slow spaces cannot hold up the events behind it.
+  SLA alerts follow section 3.2 instead: logged, not retried.
+- Cards are never threaded and always name the case's team, since one
+  space can collect several teams' cases.
+
 ### 2.2 How email recipients are determined
 
 Who actually receives a case email is not a single list handed over as-is —
@@ -495,15 +565,15 @@ unless noted otherwise.
 
 | Notification | What triggers it | Channel(s) | Who receives it |
 |---|---|---|---|
-| Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space |
+| Case created | A new case is opened | Email, and chat unless the case is low severity or one of a few case types that are email-only | The case's recipient list; chat goes to a fixed monitoring space, and to every matching ABT case alert rule's space at any severity (section 2.1.9) |
 | Announcement created | An announcement case is created for a project | Email only, never chat | Every registered portal user on the project — or, for a security announcement, only that project's designated security contacts (section 2.2.3) |
 | Comment added | A comment is posted on a case | Email, with a different layout for an internal-only note | The case's recipient list, narrowed to WSO2 addresses only for an internal note (section 2.2.2) |
-| Status changed | A case's status changes | Email | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5) |
+| Status changed | A case's status changes | Email; chat only through ABT case alert rules | The case's recipient list; customers see Work In Progress and Waiting On WSO2 as "In Progress" and are not emailed for a move between them (section 2.2.5). A move into Waiting On WSO2 (or Reopened, which neither portal sets today) also posts to every matching rule's space (section 2.1.9) |
 | Case assigned | A case gets a new assignee | Email | The case's recipient list |
 | Case acknowledged | A case is claimed for the first time | Chat only, as a reply under the creation alert | A fixed monitoring space |
-| Severity changed | A case's severity changes | Email and chat | The case's recipient list, and a fixed monitoring space |
+| Severity changed | A case's severity changes | Email and chat | The case's recipient list, a fixed monitoring space, and every matching ABT case alert rule's space, raised or lowered (cases only: a security report's severity change gets no ABT card; section 2.1.9) |
 | Workaround recorded | A workaround is marked as provided | None — this is an internal tracking signal only | — |
-| Case escalated | A case moves to a higher escalation level | Email | A cumulative, level-by-level internal staff list, always narrowed to WSO2 addresses (section 2.2.4) |
+| Case escalated | A case moves to a higher escalation level | Email; chat only through ABT case alert rules | A cumulative, level-by-level internal staff list, always narrowed to WSO2 addresses (section 2.2.4), and every matching ABT case alert rule's space (section 2.1.9) |
 
 A side reaction worth noting: a customer's comment is also checked by a
 separate detection step for signs of frustration; if it crosses a
@@ -523,7 +593,9 @@ team-aware decision as the frustration alert above (section 2.1.3) in full —
 team space first, general monitoring space otherwise, plus the onboarding/
 overnight/weekend additions, including the evaluation-account and
 onboarding-status checks, resolved via the same per-tier core-entity-service
-lookup described in section 3.2.1.
+lookup described in section 3.2.1. Every ABT case alert rule that takes
+SLA alerts at that threshold and matches the case's team and severity also
+gets the ABT SLA card, in the compact ABT layout (section 2.1.9).
 
 **The emails are a separate channel from the chat alert, not a rendering of
 the same decision.** Two are always attempted — one to the case's assigned

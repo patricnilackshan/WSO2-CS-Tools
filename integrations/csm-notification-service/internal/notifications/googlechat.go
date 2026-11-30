@@ -31,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 )
 
@@ -107,6 +108,10 @@ type GoogleChatClient struct {
 	// checked before staticAudienceSpaces, so the mapping wins over an
 	// INCIDENT_CHAT_SPACES entry for the same group.
 	routedIncidentSpaces map[string]string
+	// abtAlertSpaces maps ABT case alert space audiences to their webhook
+	// URLs, the first to try first. Replaced by SetABTAlertSpaces under mu;
+	// consulted only for that prefix.
+	abtAlertSpaces map[string][]string
 }
 
 // NewGoogleChatClient constructs a GoogleChatClient that routes alerts to the
@@ -175,6 +180,14 @@ func (c *GoogleChatClient) SetIncidentSLATeamSpaces(byKey map[string]string) {
 // listed in both.
 func (c *GoogleChatClient) webhookURLFor(audience string) (string, bool) {
 	audience = strings.TrimSpace(audience)
+	if strings.HasPrefix(audience, abtalerts.AudiencePrefix) {
+		// Never falls through to the static or team spaces below.
+		urls := c.abtWebhooks(audience)
+		if len(urls) == 0 {
+			return "", false
+		}
+		return urls[0], true
+	}
 	if strings.HasPrefix(audience, IncidentSLAAudiencePrefix) {
 		// Only an SRE team's own team.chat_webhook_url: never a static or a
 		// CRE team space.
@@ -977,4 +990,10 @@ func (c *GoogleChatClient) postCard(ctx context.Context, webhookURL string, msg 
 	}
 
 	return nil
+}
+
+// isAbsoluteHTTPURL reports whether link is an http(s) URL with a host.
+func isAbsoluteHTTPURL(link string) bool {
+	u, err := url.Parse(link)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }

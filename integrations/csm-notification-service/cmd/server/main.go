@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/dispatch"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
@@ -414,6 +415,16 @@ func main() {
 		// default @wso2.com): it is an internal notice.
 		WithACPReactivation(acpReactivationCC(), acpInternalEmailDomains())
 
+	// ABT case alert rules (spec.md §2.1.9), loaded on the team-space refresh
+	// below. On by default: with no rule saved nothing matches.
+	var abtAlertRules *abtalerts.Store
+	if envBool("ABT_CASE_ALERTS_ENABLED", true) && os.Getenv("CUSTOMER_ENTITY_BASE_URL") != "" {
+		abtAlertRules = &abtalerts.Store{}
+		dispatcher = dispatcher.WithABTAlerts(abtAlertRules)
+	} else {
+		slog.Info("ABT case alerts are off: ABT_CASE_ALERTS_ENABLED=false or CUSTOMER_ENTITY_BASE_URL unset")
+	}
+
 	// Status page webhooks (outage.status_page_due on sre-events): posted here
 	// the moment entity-service publishes them, reported back to
 	// entity-service. CLOUD_STATUS_WEBHOOK_URLS / _SECRETS take exactly
@@ -706,6 +717,9 @@ func main() {
 				// nothing to hold.
 				HoldIncidentTiersUntilRoutingReady()
 		}
+		if abtAlertRules != nil {
+			slaEngine.WithABTAlerts(abtAlertRules, googleChatClient)
+		}
 		dispatcher = dispatcher.WithSLAEngine(slaEngine)
 
 		// Durable record-level dedup, see dispatch.Dispatcher.redisDedup's
@@ -821,6 +835,23 @@ func main() {
 						googleChatClient.SetIncidentSLATeamSpaces(byKey)
 						incidentLookups.slaSpacesLoaded()
 					}
+				}
+			}
+
+			// ABT case alert rules: their own fetch, logged and not fatal like
+			// the group emails above. A failed load keeps the rules already
+			// loaded; err never carries a URL.
+			if abtAlertRules != nil {
+				abtCtx, cancelABT := context.WithTimeout(ctx, 30*time.Second)
+				rules, abtErr := customerEntityClient.GetABTAlertRules(abtCtx)
+				cancelABT()
+				if abtErr != nil {
+					slog.Error("notifications: failed to refresh abt case alert rules from entity-service; keeping the previous set", "err", abtErr)
+				} else {
+					set := abtalerts.NewSet(rules)
+					// Spaces first, so a matched audience always resolves.
+					googleChatClient.SetABTAlertSpaces(set.Spaces())
+					abtAlertRules.Replace(set)
 				}
 			}
 
