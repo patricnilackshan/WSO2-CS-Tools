@@ -72,6 +72,7 @@ import { GroupChatSpaces, SpecialistChatSpaces } from "./CaseAlertChatSpaces";
 import CaseAlertDraftsProvider from "./CaseAlertDraftsProvider";
 import { CreTimingTable, LadderAdvanced, LadderValueGroup, LadderValueKeys } from "./CaseAlertLadderSettings";
 import CaseAlertModal from "./CaseAlertModal";
+import ABTCaseAlertSpaces from "./ABTCaseAlertSpaces";
 import CaseAlertSection from "./CaseAlertSection";
 
 /** What a new room starts as, as the alert service's file has it today: its
@@ -500,6 +501,7 @@ function SettingsPanel({
               )}
             </CaseAlertSection>
           ) : null}
+          {family === "CRE" ? <ABTCaseAlertSpaces onSaved={onSaved} /> : null}
           <p className="cas-sub cas-hidden-note">
             The other {family} settings (who is in each team,{family === "CRE" ? " the heads, where alerts go," : ""} how a chain climbs, the alert service&apos;s own) are not
             shown here and keep their values

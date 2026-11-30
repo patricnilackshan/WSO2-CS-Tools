@@ -30,6 +30,19 @@ const noop = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const saveValues = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 const deleteValue = { mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false };
 
+// The ABT case alert spaces have their own tests; here only where they show.
+const abtSpaces = vi.hoisted(() => ({ data: null as { rules: never[]; abtTeams: { key: string; name: string }[] } | null }));
+vi.mock("../api/useABTAlertRules", () => {
+  const m = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+  return {
+    useABTAlertRules: () => ({ data: abtSpaces.data, isLoading: false, isError: false }),
+    useCreateABTAlertRule: m,
+    useUpdateABTAlertRule: m,
+    useDeleteABTAlertRule: m,
+    useTestABTAlertRule: m,
+  };
+});
+
 vi.mock("../api/useCaseAlertSettings", () => ({
   useCaseAlertSettings: () => ({ data: settings.data, isLoading: false, isError: false }),
   useSaveCaseAlertRoom: () => noop,
@@ -228,6 +241,7 @@ beforeEach(() => {
   window.localStorage.clear();
   openEverything();
   settings.data = make();
+  abtSpaces.data = null;
 });
 
 describe("CaseAlertLadderSettings: CRE", () => {
@@ -860,6 +874,26 @@ describe("CaseAlertLadderSettings: SRE, the full layout kept in the code", () =>
     ]);
     // The copy-from-the-file step sits with its ladder, above the groups.
     expect(within(ladder).getByRole("button", { name: "Copy them here" })).toBeInTheDocument();
+  });
+});
+
+describe("CaseAlertLadderSettings: ABT case alerts", () => {
+  it("shows the ABT case alert spaces in CRE's settings, after when each step is called", () => {
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    render(<CaseAlertSettings chain="CRE" />);
+    const sections = [...document.querySelectorAll("section.cas-sec")].map((x) => x.getAttribute("aria-label"));
+    expect(sections.indexOf("ABT case alerts")).toBe(sections.indexOf("When each step is called") + 1);
+    expect(screen.getByRole("button", { name: "+ Add chat space" })).toBeInTheDocument();
+  });
+
+  it("shows no ABT section to somebody the server refuses, nor in SRE's settings", () => {
+    render(<CaseAlertSettings chain="CRE" />);
+    expect(screen.queryByRole("region", { name: "ABT case alerts" })).not.toBeInTheDocument();
+
+    abtSpaces.data = { rules: [], abtTeams: [{ key: "draco", name: "Draco" }] };
+    settings.data = make({ canManage: { view: true, roomLadders: ["SRE", "SME"], routeLadders: ["SRE"] } });
+    render(<CaseAlertSettings chain="SRE_IAAS" />);
+    expect(screen.queryByRole("region", { name: "ABT case alerts" })).not.toBeInTheDocument();
   });
 });
 

@@ -17,6 +17,7 @@
  */
 
 import { createContext, useContext } from "react";
+import type { ABTAlertRuleInput } from "../api/useABTAlertRules";
 import type { SaveRoomInput, SaveRouteInput, SaveValuesInput } from "../api/useCaseAlertSettings";
 
 /** The two families of the Alert Settings tab: CRE, and SRE (SaaS, IaaS and
@@ -34,7 +35,22 @@ export type DraftChange = { id: number; family: SettingsFamily; what: string } &
   | { kind: "deleteRoute"; routeId: string }
   | { kind: "values"; input: SaveValuesInput }
   | { kind: "deleteValue"; valueId: string }
+  /** An ABT case alert space added (no ruleId; draftKey tells two new ones
+   *  apart, since an ABT may have several) or changed (ruleId). */
+  | { kind: "abtSpace"; input: ABTAlertRuleInput; ruleId?: string; draftKey: string }
+  /** restores is the space's pending edit that the removal set aside, for Undo. */
+  | { kind: "deleteABTSpace"; ruleId: string; restores?: ABTSpaceEdit }
 );
+
+/** A pending ABT space edit, as it is added again. */
+export type ABTSpaceEdit = {
+  family: SettingsFamily;
+  what: string;
+  kind: "abtSpace";
+  input: ABTAlertRuleInput;
+  ruleId?: string;
+  draftKey: string;
+};
 
 export type NewChange = DraftChange extends infer C ? (C extends DraftChange ? Omit<C, "id"> : never) : never;
 
@@ -82,6 +98,10 @@ export function sameTarget(a: DraftChange | NewChange, b: DraftChange | NewChang
       );
     case "deleteValue":
       return b.kind === "deleteValue" && a.valueId === b.valueId;
+    case "abtSpace":
+      return b.kind === "abtSpace" && (a.ruleId ? a.ruleId === b.ruleId : a.draftKey === b.draftKey);
+    case "deleteABTSpace":
+      return b.kind === "deleteABTSpace" && a.ruleId === b.ruleId;
   }
 }
 

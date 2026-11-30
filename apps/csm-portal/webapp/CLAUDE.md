@@ -160,6 +160,18 @@ failed role(s) still checked for a quick retry rather than clearing the whole fo
 ever renders for a wso2.com-email target (`showCsmPlatformRoles`) — same gating as "CSM Platform roles"
 itself, since a non-wso2.com account can't hold an Asgardeo-backed portal role in the first place.
 
+**ABT case alert spaces** (`ABTCaseAlertSpaces.tsx`, `useABTAlertRules`) are a section of Alert Settings →
+CRE → Settings, after "When each step is called". A space is for one ABT or for "All ABT teams" (`teamKey` ""),
+and an ABT may have several. Its dialog is one grid (`.abt-matrix`): a row per alert under Cases, Security reports and Escalations, a switch to
+turn it on, and a checkbox column per severity (case alerts) and SLA checkpoint (SLA alerts). An off row keeps its
+cells, disabled, so nothing moves, and its picks come back when it is switched on; `optionsText` is the table's
+one-line summary. entity-service answers 403 to anyone who does not manage CRE's alert settings (CRE
+rota admins, the CRE and CS heads, admins); the hook turns that into `null` and the section renders nothing. Add,
+change and remove are pending changes (`abtSpace`, `deleteABTSpace` in `caseAlertDrafts.ts`) saved by **Submit
+CRE changes**, and `draftKey` tells apart two new spaces for the same ABT. Remove asks first, in the row, and carries any pending edit on the removal (`restores`), so Undo brings it back even after the section unmounts. Saving the dialog as the space already is adds no change. Send test is immediate. A saved space whose team a sync stopped being an ABT keeps it: the picker adds it as "<name> (no longer an ABT)", because a value matching no option shows as "All ABT teams". Tests that
+render CRE settings mock `../api/useABTAlertRules`. The form is a grid (`.abt-rule-form`), not `.cas-edit`'s wrapping flex column, which drew
+its first layout as a tall empty box. The grid sizes its own checkboxes: the page's input style makes them 28px tall.
+
 ## `visibleCaseTypes`'s eligibility flag must mirror the exact backend permission, not a related-but-narrower one
 
 `CsmIssuesView.tsx`/`useQuickCaseSearch.ts` build an unlocked, multi-type search's "every type" fallback from
