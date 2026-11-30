@@ -37,6 +37,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/entity"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/escalation"
@@ -83,6 +85,9 @@ type googleChatSender interface {
 	// The incident.* cards route to the incident's assignment group (incidentAudience).
 	SendIncidentCreatedAlert(ctx context.Context, audience string, a notifications.IncidentCreatedAlert) error
 	SendIncidentAssignedAlert(ctx context.Context, audience string, a notifications.IncidentAssignedAlert) error
+	// SendABTCaseAlert posts to an ABT case alert rule's space (an
+	// abtalerts.AudiencePrefix audience).
+	SendABTCaseAlert(ctx context.Context, audience string, a notifications.ABTCaseAlert) error
 	// HasAudienceSpace answers "does this team have a configured Chat
 	// space" — checkFrustration's own chataudience.Resolve call needs it,
 	// same as internal/slaengine's identical use for SLA breach alerts, and
@@ -262,6 +267,9 @@ type Dispatcher struct {
 	// their own SLA-tracking call entirely, same optional-feature posture as
 	// frustrationDetector above.
 	slaEngine slaEngineService
+
+	// abtAlerts is set via WithABTAlerts; nil posts no ABT case alert card.
+	abtAlerts abtAlertMatcher
 
 	// fullContent is set via WithFullContentFetcher — nil (no entity-service
 	// client configured for this) means handleCaseCreated/handleCommentAdded
@@ -495,6 +503,99 @@ func (d *Dispatcher) WithFrustrationDetection(detector escalationDetector) *Disp
 func (d *Dispatcher) WithSLAEngine(engine slaEngineService) *Dispatcher {
 	d.slaEngine = engine
 	return d
+}
+
+// abtAlertMatcher abstracts abtalerts.Store for tests.
+type abtAlertMatcher interface {
+	Match(a abtalerts.Alert) []string
+}
+
+// WithABTAlerts turns on ABT case alert rule cards for case.created,
+// case.status_changed (Waiting on WSO2, Reopened), case.severity_changed and
+// case.escalated.
+func (d *Dispatcher) WithABTAlerts(m abtAlertMatcher) *Dispatcher {
+	d.abtAlerts = m
+	return d
+}
+
+// sendABTAlerts posts card to every rule audience that takes alert.
+//
+// Each audience has its own claim key under baseKey, so a retry caused by
+// another channel never reposts to a space that already got the card, and a
+// failed post is released to be retried. A space that rejects the card for
+// good (deleted, webhook revoked) is logged and not retried: retrying cannot
+// deliver it, and failing the record would hold up and resend the email the
+// same event carries. The spaces are posted at once (abtalerts.PostAll), so
+// slow ones cannot hold the partition for their timeouts in turn. It returns
+// every matched key (claimed or not) for the caller to forget with its other
+// keys.
+func (d *Dispatcher) sendABTAlerts(ctx context.Context, baseKey string, alert abtalerts.Alert, card notifications.ABTCaseAlert) (keys []string, errs []error) {
+	if d.abtAlerts == nil {
+		return nil, nil
+	}
+	var claimed []string
+	for _, audience := range d.abtAlerts.Match(alert) {
+		key := baseKey + "/" + audience
+		keys = append(keys, key)
+		if d.claim(key) {
+			claimed = append(claimed, audience)
+		}
+	}
+	results := abtalerts.PostAll(ctx, claimed, func(ctx context.Context, audience string) error {
+		return d.googleChat.SendABTCaseAlert(ctx, audience, card)
+	})
+	for _, audience := range claimed {
+		err := results[audience]
+		if err == nil {
+			continue
+		}
+		// Chat's own error can quote the card, so only its status is logged.
+		if apierror.Permanent(err) {
+			slog.ErrorContext(ctx, "dispatch: abt space rejected the card, not retrying", "chatSpace", audience, "err", apierror.StatusSummary(err))
+			continue
+		}
+		errs = append(errs, fmt.Errorf("dispatch: abt card to %s: %s", audience, apierror.StatusSummary(err)))
+		d.forget(baseKey + "/" + audience)
+	}
+	return keys, errs
+}
+
+// ABT card state colours, the same as CSM Portal's state chips (STATE_COLOR
+// in the webapp, its theme's info and warning colours): Open and Reopened
+// blue, WoW amber.
+const (
+	abtOpenColor = "#0288D1"
+	abtWoWColor  = "#ED6C02"
+	// abtRaisedColor marks a raised severity and an escalation: the SLA at
+	// Risk card's orange, as both need attention.
+	abtRaisedColor = "#EA580C"
+)
+
+// abtStatusAlert maps a newStatus label to its ABT card heading and colour,
+// ignoring case, spacing and underscores. Reopened goes by its label because
+// ServiceNow stores a reopened case as waiting_on_wso2.
+func abtStatusAlert(newStatus string) (heading, color string, ok bool) {
+	switch strings.Join(strings.Fields(strings.ReplaceAll(strings.ToLower(newStatus), "_", " ")), " ") {
+	case "waiting on wso2":
+		return "WoW", abtWoWColor, true
+	case "reopened":
+		return "Reopened", abtOpenColor, true
+	}
+	return "", "", false
+}
+
+// abtSeverityHeading compares S0..S4 codes (S0 highest); an unknown side
+// gives a plain "Severity Changed". Only a raise is coloured.
+func abtSeverityHeading(oldSeverity, newSeverity string) (heading, color string) {
+	oldCode, newCode := abtalerts.SeverityCode(oldSeverity), abtalerts.SeverityCode(newSeverity)
+	switch {
+	case oldCode == "" || newCode == "" || oldCode == newCode:
+		return "Severity Changed", ""
+	case newCode < oldCode:
+		return "Severity Raised", abtRaisedColor
+	default:
+		return "Severity Lowered", ""
+	}
 }
 
 // durableDedup abstracts the three Redis calls Handle's own durable
@@ -1445,6 +1546,24 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 		}
 	}
 
+	// ABT case alert rules post at every severity: the S4 skip above is
+	// Incident Monitor's alone.
+	var abtKeys []string
+	if abtKind, heading, ok := abtCreatedAlert(p.CaseType); ok {
+		card := notifications.ABTCaseAlert{
+			Heading: heading, HeadingColor: abtOpenColor,
+			Team: p.Team, ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: displayCaseRef(p.CaseNumber, p.CaseID), WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: d.links.CSMLink(p.CaseID),
+		}
+		if p.Priority != "" {
+			card.SeverityLabel, card.SeverityColor = severityLabelAndColor(p.Priority)
+		}
+		var abtErrs []error
+		abtKeys, abtErrs = d.sendABTAlerts(ctx, baseKey, abtalerts.Alert{Team: p.Team, Kind: abtKind, Severity: p.Priority}, card)
+		errs = append(errs, abtErrs...)
+	}
+
 	// record.NoMoreRetries always forgets every key unconditionally,
 	// regardless of ownership or concurrent siblings — see
 	// handleIncidentCreated's matching comment for why (and why this must
@@ -1481,10 +1600,32 @@ func (d *Dispatcher) handleCaseCreated(ctx context.Context, record eventbus.Reco
 	if record.NoMoreRetries || safeToRelease {
 		d.forget(chatKey)
 		d.forget(sreRoomKey)
+		d.forgetAll(abtKeys)
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
 	}
 
 	return errors.Join(errs...)
+}
+
+// abtCreatedAlert maps a case.created caseType to its rule kind and heading,
+// split the same way as the Incident Monitor card; ok is false for non-case
+// types.
+func abtCreatedAlert(caseType string) (kind abtalerts.Kind, heading string, ok bool) {
+	switch {
+	case isSecurityReportAnalysisCaseType(caseType):
+		return abtalerts.KindSecurityReportNew, "New Security Report", true
+	case abtalerts.NotACase(caseType):
+		return "", "", false
+	default:
+		return abtalerts.KindCaseNew, "New Case", true
+	}
+}
+
+// forgetAll forgets each key (see forget).
+func (d *Dispatcher) forgetAll(keys []string) {
+	for _, k := range keys {
+		d.forget(k)
+	}
 }
 
 // handleCommentAdded's email step is tracked the same way handleCaseCreated's
@@ -1698,46 +1839,82 @@ func (d *Dispatcher) handleStatusChanged(ctx context.Context, record eventbus.Re
 		d.slaEngine.ApplyStateEffects(ctx, p.CaseID, p.NewStatus)
 	}
 
+	// Registered before anything is claimed: email and the ABT cards are
+	// separate channels released together on endRecord (see handleCaseCreated).
+	baseKey := recordBaseKey(record)
+	endRecord := d.beginRecord(baseKey)
+	csmLink := d.links.CSMLink(p.CaseID)
+	caseRef := displayCaseRef(p.CaseNumber, p.CaseID)
+	var errs []error
+
 	groups, groupUserIDs, err := d.groupByLink(ctx, p.Recipients, p.ProjectID, p.CaseID)
 	if err != nil {
-		return err
-	}
-	// Customers see Work In Progress and Waiting On WSO2 as one In Progress
-	// state: they are emailed the merged label, and not at all when the change
-	// is a move between the two. Only the customer-portal group is affected
-	// (any link other than the CSM one); staff keep the real status and every
-	// change.
-	csmLink := d.links.CSMLink(p.CaseID)
-	if !customerSeesStatusChange(p.PreviousStatus, p.NewStatus) {
-		for caseLink := range groups {
-			if caseLink != csmLink {
-				delete(groups, caseLink)
-				delete(groupUserIDs, caseLink)
+		errs = append(errs, err)
+	} else {
+		// Customers see Work In Progress and Waiting On WSO2 as one In
+		// Progress state: they are emailed the merged label, and not at all
+		// when the change is a move between the two. Only the customer-portal
+		// group is affected (any link other than the CSM one); staff keep the
+		// real status and every change.
+		if !customerSeesStatusChange(p.PreviousStatus, p.NewStatus) {
+			for caseLink := range groups {
+				if caseLink != csmLink {
+					delete(groups, caseLink)
+					delete(groupUserIDs, caseLink)
+				}
 			}
 		}
-	}
-	baseKey := recordBaseKey(record)
-	caseRef := displayCaseRef(p.CaseNumber, p.CaseID)
-	title := p.CaseTitle
-	if title == "" {
-		// A publisher that hasn't been updated to send CaseTitle yet still
-		// gets a meaningful subject rather than a blank title slot.
-		title = "Status changed to " + p.NewStatus
-	}
-	subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
-	owned, sendErr := d.sendPerGroup(ctx, baseKey, groups, groupUserIDs, subject, csmLink, func(caseLink, intendedFor string) (string, []notifications.InlineImage) {
-		status := p.NewStatus
-		if caseLink != csmLink {
-			status = customerStatus(status)
+		title := p.CaseTitle
+		if title == "" {
+			// A publisher that hasn't been updated to send CaseTitle yet still
+			// gets a meaningful subject rather than a blank title slot.
+			title = "Status changed to " + p.NewStatus
 		}
-		return notifications.RenderStatusChangedEmail(caseRef, status, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
-	})
-	if record.NoMoreRetries {
-		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
-	} else if sendErr == nil {
-		d.forgetEmailGroups(baseKey, owned)
+		subject := subjectLine(p.WSO2CaseID, p.CaseNumber, p.CaseID, title)
+		if _, sendErr := d.sendPerGroup(ctx, baseKey, groups, groupUserIDs, subject, csmLink, func(caseLink, intendedFor string) (string, []notifications.InlineImage) {
+			status := p.NewStatus
+			if caseLink != csmLink {
+				status = customerStatus(status)
+			}
+			return notifications.RenderStatusChangedEmail(caseRef, status, caseLink, commentLinkFor(caseLink, ""), intendedFor), nil
+		}); sendErr != nil {
+			errs = append(errs, sendErr)
+		}
 	}
-	return sendErr
+
+	// Attempted even when the recipient lookup above failed. An older
+	// publisher sends no Team, which matches no rule.
+	var abtKeys []string
+	if heading, color, ok := abtStatusAlert(p.NewStatus); ok && !abtalerts.NotACase(p.CaseType) {
+		card := notifications.ABTCaseAlert{
+			Heading: heading, HeadingColor: color, Team: p.Team,
+			ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: caseRef, WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: csmLink,
+		}
+		if prev := strings.TrimSpace(p.PreviousStatus); prev != "" {
+			card.Detail = "was " + prev
+		}
+		if p.Severity != "" {
+			card.SeverityLabel, card.SeverityColor = severityLabelAndColor(p.Severity)
+		}
+		var abtErrs []error
+		kind := abtalerts.KindCaseWoW
+		if isSecurityReportAnalysisCaseType(p.CaseType) {
+			// Named, so it is told apart from a case's WoW in a shared space.
+			kind = abtalerts.KindSecurityReportWoW
+			card.Heading = "Security Report " + card.Heading
+		}
+		abtKeys, abtErrs = d.sendABTAlerts(ctx, baseKey, abtalerts.Alert{Team: p.Team, Kind: kind, Severity: p.Severity}, card)
+		errs = append(errs, abtErrs...)
+	}
+
+	safeToRelease := endRecord(len(errs) > 0)
+	if record.NoMoreRetries || safeToRelease {
+		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
+		d.forgetAll(abtKeys)
+	}
+	return errors.Join(errs...)
 }
 
 // handleCRApprovalRequested emails the people a change request is waiting on.
@@ -2128,6 +2305,25 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 		}
 	}
 
+	// A rule's severities match the old or the new severity, unlike Incident
+	// Monitor's S4 skip above.
+	// No rule takes a security report's severity change: its options are
+	// new, WoW and SLA, and a severity set on one would post as a case's.
+	var abtKeys []string
+	if !abtalerts.NotACase(p.CaseType) && !isSecurityReportAnalysisCaseType(p.CaseType) {
+		abtAlert := abtalerts.Alert{Team: p.Team, Kind: abtalerts.KindCaseSeverityChanged, Severity: p.NewSeverity, OldSeverity: p.OldSeverity}
+		severityHeading, severityHeadingColor := abtSeverityHeading(p.OldSeverity, p.NewSeverity)
+		var abtErrs []error
+		abtKeys, abtErrs = d.sendABTAlerts(ctx, baseKey, abtAlert, notifications.ABTCaseAlert{
+			Heading: severityHeading, HeadingColor: severityHeadingColor, Team: p.Team,
+			OldSeverityLabel: oldLabel, OldSeverityColor: oldColor, SeverityLabel: newLabel, SeverityColor: newColor,
+			ProductName: p.Product, ProjectName: p.ProjectName,
+			CaseNumber: caseRef, WSO2CaseID: p.WSO2CaseID,
+			CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: d.links.CSMLink(p.CaseID),
+		})
+		errs = append(errs, abtErrs...)
+	}
+
 	// Same release reasoning as handleCaseCreated's own matching comment —
 	// see its doc comment for the full explanation of endRecord/
 	// record.NoMoreRetries.
@@ -2136,6 +2332,7 @@ func (d *Dispatcher) handleSeverityChanged(ctx context.Context, record eventbus.
 	if record.NoMoreRetries || safeToRelease {
 		d.forget(chatKey)
 		d.forget(sreRoomKey)
+		d.forgetAll(abtKeys)
 		d.forgetEmailGroups(baseKey, slices.Collect(maps.Keys(groups)))
 	}
 

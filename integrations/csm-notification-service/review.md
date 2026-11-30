@@ -18,6 +18,9 @@ review catches it too.
       summaries only.
 - [ ] No raw upstream error body echoed to a log — a Google Chat error response can echo back part
       of the submitted card (title/text) verbatim; log ids and status codes, never the error body.
+- [ ] A Chat send error is not logged as `"err", err` — `apierror.Error.Error()` includes the response
+      body, so that is the error-body leak above in disguise; log the status code (`sendCardToAudience`,
+      `apierror.StatusSummary`). Found in `sendBreachAlert`'s Chat failure log.
 - [ ] New behavior has a test exercising it, not just a happy-path smoke test — this service has
       an unusually high density of named regression tests for exactly this reason (real,
       live-observed duplicate-send/race bugs each got one).
@@ -79,6 +82,11 @@ review catches it too.
       through `%s` — `caseAlertLine` stringifies every arg via `fmt.Sprint` before escaping, so a
       direct `%.2f` against an already-stringified arg produces a literal `%!f(string=...)` in the
       real card (a real, reported bug).
+- [ ] A link in a card is an absolute http(s) URL — Google Chat accepts a card holding a relative
+      `<a href="/cases/...">` (CSM_PORTAL_WEB_BASE_URL unset) and then draws it as a blank message;
+      check it with `isAbsoluteHTTPURL` (as the ABT cards do) and show bold text without one.
+- [ ] A feature's change stays in its own cards: a fix found while building the ABT cards first went
+      into the shared `caseRefWidget` and changed the Incident Monitor cards too, so it was moved.
 - [ ] A new card doesn't add a leading icon/emoji to a body line — tried and deliberately dropped
       more than once: Chat's native `decoratedText` icon has a fixed, non-configurable gap, and
       both cost width a narrow (mobile) screen needs for the text itself.
@@ -86,6 +94,28 @@ review catches it too.
       `Thread.ThreadKey` — threading buries it as a reply under a possibly old/scrolled-past
       message, the opposite of what an alert needing attention is for (a real, reported bug fixed
       for the frustration-detection card specifically).
+- [ ] Cards in one family (the ABT case alerts) show the same fields and layout; a field one event
+      lacks is added to its payload, not left off that card (the ABT WoW card had no product while the new-case card did).
+- [ ] A claim key names the destination by something that outlives the rows pointing at it (an
+      ABT space by its webhook's fingerprint, not a rule id): deleting one of two rules sharing a
+      space renamed it, and a retry in flight lost its claim and posted the card again.
+- [ ] Destinations merged by identity (one Chat space, several webhooks) keep every way in, and fall
+      back on a permanent rejection: keeping one at random dropped every card when that webhook was
+      revoked, while Send test through the other said "delivered".
+- [ ] A side channel runs after the main delivery it sits beside: the ABT SLA posts ran before
+      the breach emails and could hold them up to 15 seconds.
+- [ ] Posts to many spaces people manage (ABT spaces) run at once under one deadline
+      (`abtalerts.PostAll`); one after another, a few slow spaces held the Kafka partition for
+      their timeouts in turn, and the events behind it waited.
+- [ ] An add-on Chat post to a space people manage (an ABT space) does not fail its record on a
+      permanent 4xx: retrying cannot deliver it, and the failed record held up and could resend the
+      status and escalation emails the same event carries.
+- [ ] Cards that share a space say what they are about in the heading: a security report's ABT
+      cards looked like a case's ("Open", "WoW") until "Security Report" led the heading.
+- [ ] A new card path for an existing alert family applies the same case-type exclusions as its
+      siblings (engagements, service requests, announcements), and its event carries the case type
+      to check; the ABT SLA card, then the severity-change and escalation cards, first posted for
+      engagements while the new-case and WoW cards skipped them.
 - [ ] A new team-routable audience resolves its webhook through the same `webhookURLFor` precedence
       (routed-incident spaces, then static `GOOGLE_CHAT_SPACES`/`INCIDENT_CHAT_SPACES`, then the
       entity-service `team` table) — don't invent a second, parallel routing table for a new

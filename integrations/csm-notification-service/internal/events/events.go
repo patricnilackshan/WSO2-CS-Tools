@@ -409,6 +409,17 @@ type StatusChangedPayload struct {
 	// dispatch.handleStatusChanged.
 	PreviousStatus string   `json:"previousStatus,omitempty"`
 	Recipients     []string `json:"recipients"`
+	// Team, Severity, CaseType, Product and ProjectName are optional, read
+	// only by ABT case alert rules. Team is the CRE team name as on
+	// CaseCreatedPayload; Severity ("HIGH") and CaseType ("CASE") are raw
+	// uppercase values; Product is the display name, as on
+	// CaseCreatedPayload. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	Team        string `json:"team,omitempty"`
+	Severity    string `json:"severity,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
+	Product     string `json:"product,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
 }
 
 // CaseAssignedPayload is TypeCaseAssigned's payload. See CaseCreatedPayload's
@@ -515,6 +526,11 @@ type SeverityChangedPayload struct {
 	// decode-compatibility pair exists.
 	ProjectOnboardingStatus string `json:"projectOnboardingStatus,omitempty"`
 	IsEvaluationAccount     bool   `json:"isEvaluationAccount,omitempty"`
+	// ProjectName and CaseType ("ENGAGEMENT") are optional, read only by ABT
+	// case alert rules. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	ProjectName string `json:"projectName,omitempty"`
+	CaseType    string `json:"caseType,omitempty"`
 }
 
 // CaseTypeChangedPayload is TypeCaseTypeChanged's payload -- see that

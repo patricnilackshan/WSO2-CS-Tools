@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/abtalerts"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/apierror"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/businessdays"
 	"github.com/wso2-open-operations/cs-tools/integrations/csm-notification-service/internal/chataudience"
@@ -299,6 +300,11 @@ type Engine struct {
 	// the time of day the Americas/weekend audiences depend on. nil means
 	// time.Now; see clock.
 	now func() time.Time
+	// abtAlerts, set by WithABTAlerts, matches the ABT case alert rules
+	// sendBreachAlert also posts to, and abtCards posts their cards. nil
+	// means none.
+	abtAlerts abtAlertMatcher
+	abtCards  abtCardSender
 	// recalculating guards RecalculateFromEntity against a second request
 	// arriving while one is still running -- see that method's own doc
 	// comment.
@@ -399,6 +405,25 @@ func NewEngine(store *Store, pub *eventbus.Producer, chat chatSender, links *rec
 		emailDebugMode:         emailDebugMode,
 		emailDebugRecipients:   emailDebugRecipients,
 	}
+}
+
+// abtAlertMatcher abstracts abtalerts.Store for tests.
+type abtAlertMatcher interface {
+	Match(a abtalerts.Alert) []string
+}
+
+// abtCardSender abstracts notifications.GoogleChatClient's SendABTCaseAlert
+// for tests.
+type abtCardSender interface {
+	SendABTCaseAlert(ctx context.Context, audience string, a notifications.ABTCaseAlert) error
+}
+
+// WithABTAlerts makes sendBreachAlert also post, through cards, to every ABT
+// case alert rule that wants SLA alerts for the case's team and severity.
+func (e *Engine) WithABTAlerts(m abtAlertMatcher, cards abtCardSender) *Engine {
+	e.abtAlerts = m
+	e.abtCards = cards
+	return e
 }
 
 // slaBreachAmericasTeamKey is entity-service's team.key for the Americas
@@ -1605,7 +1630,7 @@ func (e *Engine) sendBreachAlert(ctx context.Context, meta ClockMeta, caseID, cl
 			sendAudience = chataudience.SLADefault
 		}
 		if err := e.chat.SendSLABreachAlert(ctx, sendAudience, clockType, tierLabel(tier), caseNumber, meta.WSO2CaseID, meta.CaseTitle, meta.CaseType, meta.Product, meta.Team, state.TeamLeadName, meta.Priority, meta.State, openedAt, caseLink); err != nil {
-			slog.ErrorContext(ctx, "slaengine: failed to send sla breach alert to chat space, not retrying", "caseId", caseID, "clockType", clockType, "tier", tier, "chatSpace", sendAudience, "err", err)
+			slog.ErrorContext(ctx, "slaengine: failed to send sla breach alert to chat space, not retrying", "caseId", caseID, "clockType", clockType, "tier", tier, "chatSpace", sendAudience, "err", apierror.StatusSummary(err))
 		}
 	}
 
@@ -1615,6 +1640,29 @@ func (e *Engine) sendBreachAlert(ctx context.Context, meta ClockMeta, caseID, cl
 	// for what this gates.
 	isAmericas := slices.Contains(audiences, chataudience.Americas)
 	e.sendBreachEmails(ctx, meta, caseID, clockType, tier, caseNumber, openedAt, caseLink, state, isAmericas)
+
+	// ABT case alert rules get the ABT card (notifications.ABTSLAAlert),
+	// logged and not retried like the audiences above, and after the breach
+	// emails, so a slow ABT space never holds them up. tier is the SLA level
+	// a rule picks (50, 75 or 100).
+	if e.abtAlerts != nil && e.abtCards != nil && !abtalerts.NotACase(meta.CaseType) {
+		securityReport := meta.CaseType == "SECURITY_REPORT_ANALYSIS"
+		kind := abtalerts.KindCaseSLA
+		if securityReport {
+			kind = abtalerts.KindSecurityReportSLA
+		}
+		card := notifications.ABTSLAAlert(clockType, tierLabel(tier), securityReport, meta.Priority, meta.Team, meta.Product, caseNumber, meta.WSO2CaseID, meta.CaseTitle, caseLink)
+		abtAudiences := e.abtAlerts.Match(abtalerts.Alert{Team: meta.Team, Kind: kind, Severity: meta.Priority, SLALevel: tier})
+		// At once, so slow spaces do not hold the tick for their timeouts in turn.
+		results := abtalerts.PostAll(ctx, abtAudiences, func(ctx context.Context, audience string) error {
+			return e.abtCards.SendABTCaseAlert(ctx, audience, card)
+		})
+		for _, audience := range abtAudiences {
+			if err := results[audience]; err != nil {
+				slog.ErrorContext(ctx, "slaengine: failed to send sla breach alert to an abt alert rule space, not retrying", "caseId", caseID, "clockType", clockType, "tier", tier, "chatSpace", audience, "err", apierror.StatusSummary(err))
+			}
+		}
+	}
 }
 
 // sendIncidentBreachAlert is sendBreachAlert for an incident's clock, the way
