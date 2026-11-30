@@ -870,3 +870,55 @@ export interface HolidayAvailabilityResponse {
   holidays: HolidayAvailability[];
   count: number;
 }
+
+/** An alert an ABT case alert space can take. */
+export type ABTAlertKind =
+  | "case_new"
+  | "case_wow"
+  | "case_severity_changed"
+  | "case_sla"
+  | "security_report_new"
+  | "security_report_wow"
+  | "security_report_sla"
+  | "escalation";
+
+export type ABTAlertSeverity = "S0" | "S1" | "S2" | "S3" | "S4";
+
+export type ABTAlertSLALevel = 50 | 75 | 100;
+
+export interface ABTAlertTeam {
+  key: string;
+  name: string;
+}
+
+/** One alert a space takes. Severities (empty is every severity) apply to
+ *  case alerts only; SLA levels to SLA alerts only. */
+export interface ABTAlertOption {
+  kind: ABTAlertKind;
+  severities: ABTAlertSeverity[];
+  slaLevels: ABTAlertSLALevel[];
+}
+
+/** A Google Chat space that gets one ABT's cases, or every ABT's. The webhook
+ *  URL is write-only; only its hint comes back. */
+export interface ABTAlertRule {
+  id: string;
+  /** The ABT whose cases it gets; null is every ABT. */
+  team: ABTAlertTeam | null;
+  options: ABTAlertOption[];
+  hasWebhook: boolean;
+  webhookHint?: string;
+  webhookSetAt?: string;
+  webhookSetBy?: string;
+  lastTestAt?: string;
+  lastTestStatus?: "delivered" | "failed";
+  updatedBy: string;
+  updatedOn: string;
+}
+
+/** The ABT case alert spaces; only people who manage CRE's alert settings get them. */
+export interface ABTAlertRules {
+  rules: ABTAlertRule[];
+  /** The ABTs a space may be for: the CRE ABTs. */
+  abtTeams: ABTAlertTeam[];
+}

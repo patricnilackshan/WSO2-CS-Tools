@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
+import { useCreateABTAlertRule, useDeleteABTAlertRule, useUpdateABTAlertRule } from "../api/useABTAlertRules";
 import {
   useDeleteCaseAlertRoom,
   useDeleteCaseAlertRoute,
@@ -52,6 +53,9 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
   const deleteRoute = useDeleteCaseAlertRoute();
   const saveValues = useSaveCaseAlertValues();
   const deleteValue = useDeleteCaseAlertValue();
+  const createABTSpace = useCreateABTAlertRule();
+  const updateABTSpace = useUpdateABTAlertRule();
+  const deleteABTSpace = useDeleteABTAlertRule();
 
   const add = useCallback((change: NewChange) => {
     setChanges((prev) => {
@@ -101,6 +105,13 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
             case "deleteValue":
               await deleteValue.mutateAsync(c.valueId);
               break;
+            case "abtSpace":
+              if (c.ruleId) await updateABTSpace.mutateAsync({ id: c.ruleId, input: c.input });
+              else await createABTSpace.mutateAsync(c.input);
+              break;
+            case "deleteABTSpace":
+              await deleteABTSpace.mutateAsync(c.ruleId);
+              break;
           }
           saved++;
           setChanges((prev) => prev.filter((p) => p.id !== c.id));
@@ -112,7 +123,19 @@ export default function CaseAlertDraftsProvider({ children }: { children: ReactN
         setSubmitting(null);
       }
     },
-    [changes, saveRoom, setWebhook, deleteRoom, saveRoute, deleteRoute, saveValues, deleteValue],
+    [
+      changes,
+      saveRoom,
+      setWebhook,
+      deleteRoom,
+      saveRoute,
+      deleteRoute,
+      saveValues,
+      deleteValue,
+      createABTSpace,
+      updateABTSpace,
+      deleteABTSpace,
+    ],
   );
 
   const value = useMemo(
