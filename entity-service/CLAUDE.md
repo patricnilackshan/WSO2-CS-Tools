@@ -227,6 +227,7 @@ Migration `0295_audit_log_foundation.sql` adds the field-level audit log: `csm_a
 | `0300` | `deployed_product`, `deployment`, `deployment_attachment`, `product`, `product_version`, `product_vulnerability`, `project_group`, `project_group_role`, `project_role`, `project_type` |
 | `0301`, `0302` | `case_escalation_notification_list`; `team`, `team_member` |
 | `0303` | `sf_invoice`, `sf_opportunity`, `sf_opportunity_link`, `sf_opportunity_product` (`sync_time_stamp` and `updated_on` left out), `sla_policy`, `plg_note_revision` |
+| `0311` | `abt_alert_rule`, `abt_alert_rule_option` (`abt_alert_rule_webhook` is excluded: it holds the webhook URL) |
 
 Other tables are added in their own migration when wanted. The Salesforce ingest writes the `sf_*` tables, so a bulk run pays the audit cost per row, and its rows name the ingest's database role. A column added to an audited table later is recorded with no change. Exclusions, masks and the binary-column rule are fixed by column name at registration: a `bytea` column added later is recorded, and renaming an excluded or masked column starts recording it, so call `register_audit` again after either.
 
@@ -10233,6 +10234,17 @@ source the create check also accepts the allowlisted ids (no lookup, no active c
 the `supportGroupsOnly` picker does NOT yet list them: the group search cannot fetch a group's name
 by id, so listing them needs a design choice (open).
 `GET /incidents/create-defaults` (internal only) reports the default service and its group.
+
+## ABT case alert spaces (migration 0311)
+
+`service.ABTAlertRuleService` (`abt_alert_rule_service.go`, repo `abt_alert_rule_repo.go`). Behaviour, routes and who may are in `docs/team-schedule.md`, "ABT case alert spaces".
+
+- **Permissions** (`whoIsAsking`) are CRE's alert-settings right, shared with `caseAlertSettingsService`: the admin roles, then `pagingAuthority.managesCREAlerts` (a portal admin, or whoever runs the CRE chain).
+- **`team_key` NULL is every ABT.** `Runtime` expands it to every `cre-abt` team's name at read time, so csm-notification-service matches by team name unchanged.
+- **Options.** `abt_alert_rule_option` holds one row per ticked alert. Its CHECKs mirror `normalizeOption` (severities on `case_*` only, SLA levels on `*_sla` only and required there); `domain.ABTAlertKinds` is the one list of kinds and their order. `replaceABTAlertOptions` leaves unchanged rows alone so the audit log records only real changes.
+- **Audit actor.** `abt_alert_rule` is in the field-level log (0295), whose trigger reads `app.audit_actor`, so `inTx` sets it as well as `app.actor`. `nameTheActor` alone would log the database role.
+- **The URL table is `exclude_from_audit`ed** because the new-table event trigger warns about a table that is neither registered nor excluded.
+- **Event fields.** `case.status_changed` gains `team`/`severity`/`caseType`/`product`/`projectName` (severity through `eventSeverity`, so a service request sends none), `case.severity_changed` gains `projectName`/`caseType`, and `case.escalated` gains `team`/`projectName`/`wso2CaseId`/`productName`/`caseType`. csm-notification-service decodes strictly, so it ships first.
 
 ## Case Alerts group routes reference the assignment group (migration 0243)
 

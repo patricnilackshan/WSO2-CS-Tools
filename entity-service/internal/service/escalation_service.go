@@ -309,6 +309,13 @@ func (s *escalationService) publishCaseEscalated(ctx context.Context, cv domain.
 	if cv.AssignedEngineer != nil {
 		payload.AssignedEngineerEmail = cv.AssignedEngineer.Email
 	}
+	payload.Team = caseTeamName(cv)
+	payload.WSO2CaseID = cv.InternalID
+	payload.ProductName = caseProductName(cv)
+	payload.CaseType = strings.ToUpper(derefString(cv.Type))
+	if cv.ProjectDetails != nil {
+		payload.ProjectName = cv.ProjectDetails.Name
+	}
 
 	raw, err := json.Marshal(payload)
 	if err != nil {
