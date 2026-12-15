@@ -541,8 +541,9 @@ type abtAlertMatcher interface {
 }
 
 // WithABTAlerts turns on ABT case alert rule cards for case.created,
-// case.status_changed (Waiting on WSO2, Reopened), case.severity_changed and
-// case.escalated, and the poster that posts them; StopABTPosts stops it.
+// case.status_changed (Waiting on WSO2, Reopened), case.severity_changed,
+// case.escalated and a frustration-flagged case.comment_added, and the poster
+// that posts them; StopABTPosts stops it.
 func (d *Dispatcher) WithABTAlerts(m abtAlertMatcher) *Dispatcher {
 	d.abtAlerts = m
 	if m != nil && d.abtPosts == nil {
@@ -590,6 +591,10 @@ func (d *Dispatcher) sendABTAlerts(
 ) {
 	if d.abtAlerts == nil {
 		return
+	}
+	if alert.At.IsZero() {
+		// A space's notify hours are checked against the dispatcher's clock.
+		alert.At = d.clock()
 	}
 	audiences := d.abtAlerts.Match(alert)
 	if len(audiences) == 0 {
@@ -1821,10 +1826,22 @@ func abtSeverityFieldsSent(caseType string) bool {
 // is (see sendPerGroup's own doc comment) — a group that already sent must
 // not resend just because another group in the same record is still
 // failing.
-func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Record, raw json.RawMessage) error {
+func (d *Dispatcher) handleCommentAdded(ctx context.Context, record eventbus.Record, raw json.RawMessage) (retErr error) {
 	var p events.CommentAddedPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("dispatch: decode case.comment_added payload: %w", err)
+	}
+	if d.abtAlerts != nil {
+		// The frustration ABT cards' claims (checkFrustration) are released
+		// when the record ends, like every other ABT card's: once no attempt
+		// failed, or on NoMoreRetries. Registered before anything is claimed.
+		baseKey := recordBaseKey(record)
+		endRecord := d.beginRecord(baseKey)
+		defer func() {
+			if safeToRelease := endRecord(retErr != nil); safeToRelease || record.NoMoreRetries {
+				d.releaseABTKeys(frustrationKeyFor(baseKey))
+			}
+		}()
 	}
 	// A comment posted by an automated integration with no resolvable author
 	// arrives with a blank Name; every reader-facing rendering below shows it
@@ -1970,7 +1987,7 @@ func (d *Dispatcher) checkFrustration(ctx context.Context, record eventbus.Recor
 		return
 	}
 
-	frustrationKey := recordBaseKey(record) + "/frustration"
+	frustrationKey := frustrationKeyFor(recordBaseKey(record))
 	if record.NoMoreRetries {
 		// No further attempt will ever come for this record's content again
 		// (main topic or DLQ) -- release unconditionally, the same
@@ -2031,7 +2048,48 @@ func (d *Dispatcher) checkFrustration(ctx context.Context, record eventbus.Recor
 			slog.ErrorContext(ctx, "dispatch: frustration detection, send chat alert failed", "caseID", p.CaseID, "audience", audience, "err", err)
 		}
 	}
+
+	// In addition to the alerts above, never instead of them.
+	d.sendFrustrationABTAlerts(ctx, frustrationKey, p, caseLink)
 }
+
+// frustrationKeyFor is checkFrustration's claim key for a record. The
+// frustration ABT cards claim their spaces under it too (abtBaseKey + "/" +
+// audience), and handleCommentAdded releases them with releaseABTKeys.
+func frustrationKeyFor(baseKey string) string {
+	return baseKey + "/frustration"
+}
+
+// sendFrustrationABTAlerts posts the "Customer frustration" ABT card to every
+// space that takes abtalerts.KindFrustration for the case's ABT, through
+// sendABTAlerts (claims, queues, notify hours), after checkFrustration's own
+// alerts and never failing the record. Engagements (migration included),
+// service requests and announcements get none (abtalerts.NotACase). The
+// payload carries no severity or project, so the card shows neither, and it
+// never shows the comment or the detector's reason. checkFrustration's own
+// claim runs detection once per record, so a retry of the record never posts
+// this card again, even to a space whose post failed.
+func (d *Dispatcher) sendFrustrationABTAlerts(
+	ctx context.Context, abtBaseKey string, p events.CommentAddedPayload, caseLink string,
+) {
+	caseType := strings.ToUpper(strings.TrimSpace(p.CaseType))
+	if d.abtAlerts == nil || abtalerts.NotACase(caseType) || isMigrationEngagementComment(p) {
+		return
+	}
+	abtTeam, noABT := abtalerts.ResolveTeam(p.ABTTeam, p.Team, p.NoABT)
+	card := notifications.ABTCaseAlert{
+		Heading: abtFrustrationHeading, HeadingColor: abtWoWColor, Team: abtTeam,
+		ProductName: p.Product,
+		CaseNumber:  displayCaseRef(p.CaseNumber, p.CaseID), WSO2CaseID: p.WSO2CaseID,
+		CaseTitle: truncateTitle(p.CaseTitle, maxChatTitleLength), CaseLink: caseLink,
+	}
+	alert := abtalerts.Alert{Team: abtTeam, NoABT: noABT, Kind: abtalerts.KindFrustration}
+	d.sendABTAlerts(ctx, abtBaseKey, p.CaseID, alert, card)
+}
+
+// abtFrustrationHeading is the "Customer frustration" card's heading, in
+// WoW's amber (abtWoWColor).
+const abtFrustrationHeading = "Customer frustration"
 
 // handleStatusChanged's email step is tracked the same way — see
 // handleCommentAdded's doc comment.

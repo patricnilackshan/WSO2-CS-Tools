@@ -50,6 +50,10 @@ func (c *CustomerEntityClient) GetABTAlertRules(ctx context.Context) ([]abtalert
 				SLALevels  []int    `json:"slaLevels"`
 			} `json:"options"`
 			WebhookURL string `json:"webhookUrl"`
+			// NotifyHours is absent or null for a space that posts at any
+			// time. Decoded per rule (notifyHoursFrom), so one malformed
+			// value cannot fail the whole read.
+			NotifyHours json.RawMessage `json:"notifyHours"`
 		} `json:"rules"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
@@ -58,7 +62,10 @@ func (c *CustomerEntityClient) GetABTAlertRules(ctx context.Context) ([]abtalert
 	}
 	rules := make([]abtalerts.Rule, 0, len(parsed.Rules))
 	for _, r := range parsed.Rules {
-		rule := abtalerts.Rule{ID: r.ID, Name: r.Name, Teams: r.Teams, NoABT: r.NoABT, WebhookURL: r.WebhookURL}
+		rule := abtalerts.Rule{
+			ID: r.ID, Name: r.Name, Teams: r.Teams, NoABT: r.NoABT, WebhookURL: r.WebhookURL,
+			NotifyHours: notifyHoursFrom(r.NotifyHours),
+		}
 		for _, o := range r.Options {
 			rule.Options = append(rule.Options, abtalerts.Option{
 				Kind: o.Kind, Severities: o.Severities, SLALevels: o.SLALevels,
@@ -67,4 +74,22 @@ func (c *CustomerEntityClient) GetABTAlertRules(ctx context.Context) ([]abtalert
 		rules = append(rules, rule)
 	}
 	return rules, nil
+}
+
+// notifyHoursFrom decodes a rule's notifyHours: nil when absent or null. A
+// value that does not decode gives hours abtalerts.NewSet cannot parse, so
+// the space posts at any time with a warning, never dropped.
+func notifyHoursFrom(raw json.RawMessage) *abtalerts.NotifyHours {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var h struct {
+		From     string `json:"from"`
+		Until    string `json:"until"`
+		TimeZone string `json:"timeZone"`
+	}
+	if err := json.Unmarshal(raw, &h); err != nil {
+		return &abtalerts.NotifyHours{}
+	}
+	return &abtalerts.NotifyHours{From: h.From, Until: h.Until, TimeZone: h.TimeZone}
 }

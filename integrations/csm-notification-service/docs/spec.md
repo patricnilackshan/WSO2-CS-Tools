@@ -386,7 +386,9 @@ team, has one chat space, and ticks the alerts it takes:
 - cases: new, WoW (entering Waiting on WSO2, or reopened), severity changes
   and SLA alerts, each with its own severity filter (S0–S4, none means all);
 - security reports: new, WoW and SLA alerts, with no severity filter;
-- escalations, at every level and severity.
+- escalations, at every level and severity;
+- customer frustration: a customer comment that frustration detection
+  (section 2.1.3) flags, with no severity filter.
 
 An ABT may have any number of rules; the core entity service hands over an
 every-ABT rule with every ABT's name listed. A third scope, **No ABT
@@ -396,6 +398,20 @@ reach no other rule (not even an every-ABT one), and a case with a team
 never reaches it. Its cards show "No ABT assigned" where the team goes.
 Each alert matching a rule gets one extra card in that rule's space.
 
+A rule may set **notify hours**: a daily window (from, until, an IANA time
+zone such as Asia/Colombo) outside which its space gets no card. The card
+is simply not sent there, never held or queued for later. From is
+included and until is not, and an until before from wraps past midnight,
+so 06:00 to 21:00 and 21:00 to 06:00 in one zone share every minute
+exactly once. Hours are read in their own zone at the alert's time,
+daylight saving included. A rule without hours posts at any time; hours
+that cannot be read (a bad time or unknown zone) are logged once and also
+mean any time, so the space is never dropped. Hours apply to every card,
+SLA ones included (the custom checkpoints below choose clocks whatever the
+hours, then match the space at the time of the post; a checkpoint reached
+off duty is handled with no card). Two rules for one space give the card
+when either takes it.
+
 Every ABT card has one compact layout: a colored heading saying what
 happened, then the team, severity, product · project, and the case
 reference linking to CSM Portal with the title beneath it. Headings are
@@ -404,7 +420,9 @@ reference linking to CSM Portal with the title beneath it. Headings are
 "Escalated" (orange), "Severity Lowered" and "Severity Changed" (no
 color), and "Response SLA at Risk · 75%" (orange) or "Response SLA
 Violated · 100%" (red). A security report's headings start with "Security
-Report". The SLA card shows the deployed product's name and no project,
+Report". "Customer frustration" (amber) shows the team, product and case,
+never the comment or the detector's reason, and no severity or project
+(the comment event carries neither). The SLA card shows the deployed product's name and no project,
 which is all the SLA clock keeps. Cards are never threaded and always name
 the team, since one space can collect several teams' cases.
 
@@ -424,6 +442,12 @@ Matching and delivery:
   when it names none; only a clock registered with no team goes to No ABT
   assigned, and only when the lookup confirms the case has no ABT. A severity change passes when its old or its new severity is
   in the filter; an unknown severity is not filtered out.
+- The frustration card is sent after the alerts of sections 2.1.3 and 2.1.4,
+  which are unchanged, and only when detection flags the comment. The team
+  is the comment event's ABT team (else its team), as for the other cards.
+  Engagements (migration included), service requests and announcements get
+  none. Detection runs once per comment, so the card is never posted again
+  on a retry, even to a space whose post failed.
 - A new case posts at every severity: the monitoring space's low-severity
   skip (section 2.1.2) applies to that space only. Engagements, service
   requests and announcements never get an ABT card, and a security
@@ -485,8 +509,8 @@ Matching and delivery:
   cards also stop with `SLA_EMAIL_SENDING_ENABLED=false`, like the shared
   SLA card.
 
-An SLA alert posts at the one to three checkpoints the rule picks, any
-multiple of 5 from 10 to 100%. The SLA engine alerts at 50, 75 and 100%
+An SLA alert posts at the one to three checkpoints the rule picks: 50, 75,
+80, 85, 90, 95 or 100%. The SLA engine alerts at 50, 75 and 100%
 for every case (section 3.2); any other level is a custom level, handled
 by a separate check on `SLA_TICK_INTERVAL` that leaves the engine alone:
 
@@ -527,7 +551,7 @@ by a separate check on `SLA_TICK_INTERVAL` that leaves the engine alone:
   only after the clock breached, is recorded without a card.
 - The engine places its 50/75% wakes on the span to the due date, which a
   24x7 resolution clock moves off a weekend, while this check uses the live
-  percentage; on such a clock a custom 55% can come before the engine's 50%.
+  percentage; on such a clock a custom 80% can come before the engine's 75%.
 - A card normally comes within one interval of the level, but that is
   not an upper bound: with more due clocks than a run's lookup limit, a
   clock can wait several runs, and if it has passed the level by more

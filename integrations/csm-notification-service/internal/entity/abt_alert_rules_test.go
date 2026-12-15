@@ -118,3 +118,39 @@ func TestGetABTAlertRules_NoABT(t *testing.T) {
 		t.Errorf("GetABTAlertRules() = %+v, want r1 no-ABT with no teams and r2 not", got)
 	}
 }
+
+// notifyHours decodes per rule: an object sets the hours, absent or null is
+// any time, and a malformed value gives hours NewSet cannot parse (any time,
+// with a warning) without failing the other rules.
+func TestGetABTAlertRules_NotifyHours(t *testing.T) {
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		const opts = `"options":[{"kind":"case_new"}],"webhookUrl":"https://chat.googleapis.com/v1/spaces/A/messages"`
+		_, _ = w.Write([]byte(`{"rules":[` +
+			`{"id":"r1","teams":["Draco"],` + opts + `,"notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo"}},` +
+			`{"id":"r2","teams":["Draco"],` + opts + `,"notifyHours":null},` +
+			`{"id":"r3","teams":["Draco"],` + opts + `},` +
+			`{"id":"r4","teams":["Draco"],` + opts + `,"notifyHours":{"from":6}}]}`))
+	}))
+	defer apiSrv.Close()
+	tokenSrv := newCustomerTokenServer(t)
+	defer tokenSrv.Close()
+
+	got, err := newTestCustomerClient(t, tokenSrv, apiSrv).GetABTAlertRules(context.Background())
+	if err != nil {
+		t.Fatalf("GetABTAlertRules: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("got %d rules, want 4", len(got))
+	}
+	want := &abtalerts.NotifyHours{From: "06:00", Until: "21:00", TimeZone: "Asia/Colombo"}
+	if !reflect.DeepEqual(got[0].NotifyHours, want) {
+		t.Errorf("r1 hours = %+v, want %+v", got[0].NotifyHours, want)
+	}
+	if got[1].NotifyHours != nil || got[2].NotifyHours != nil {
+		t.Errorf("r2/r3 hours = %+v / %+v, want nil (any time)", got[1].NotifyHours, got[2].NotifyHours)
+	}
+	if got[3].NotifyHours == nil || *got[3].NotifyHours != (abtalerts.NotifyHours{}) {
+		t.Errorf("r4 hours = %+v, want empty (unparseable, any time)", got[3].NotifyHours)
+	}
+}

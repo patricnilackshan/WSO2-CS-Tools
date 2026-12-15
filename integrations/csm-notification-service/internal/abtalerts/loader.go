@@ -95,13 +95,17 @@ func (l *Loader) Load(ctx context.Context) error {
 	l.Store.Replace(set)
 	// Logged once per change: what loaded, and each rule left out.
 	kept, spaces, custom, skipped := set.LoadSummary()
-	if summary := fmt.Sprint(len(rules), kept, spaces, custom, skipped); summary != l.lastSummary {
+	hoursIgnored := set.HoursIgnored()
+	if summary := fmt.Sprint(len(rules), kept, spaces, custom, skipped, hoursIgnored); summary != l.lastSummary {
 		l.lastSummary = summary
 		slog.Info("notifications: abt case alert rules loaded",
 			"saved", len(rules), "kept", kept, "spaces", spaces,
 			"customLevels", custom, "skipped", len(skipped))
 		for _, why := range skipped {
 			slog.Warn("notifications: abt case alert rule left out", "rule", why)
+		}
+		for _, why := range hoursIgnored {
+			slog.Warn("notifications: abt case alert rule notify hours ignored", "rule", why)
 		}
 	}
 	return nil

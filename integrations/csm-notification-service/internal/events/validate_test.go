@@ -51,6 +51,8 @@ func TestValidate_Valid(t *testing.T) {
 		"case.severity_changed with the ABT alert fields": {"CASE-1", TypeSeverityChanged,
 			`{"projectId":"PROJ-1","caseId":"CASE-1","oldSeverity":"HIGH","newSeverity":"LOW","recipients":["r@x.com"],` +
 				`"projectName":"p","caseType":"CASE"}`},
+		"case.comment_added with abtTeam":                         {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"abtTeam":"Draco"}`},
+		"case.comment_added with noAbt":                           {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"noAbt":true}`},
 		"case.comment_added with createdOn and an unchecked role": {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"supportEngineerUnknown":true,"createdOn":"2026-11-03T08:20:15.6Z"}`},
 		"case.workaround_provided":                                {"CASE-1", TypeWorkaroundProvided, `{"caseId":"CASE-1"}`},
 		"incident.created":                                        {"INC-1", TypeIncidentCreated, `{"product":"api-manager","title":"P1 outage","shortDescription":"Everything is down","callTo":"+15551234567"}`},
@@ -104,6 +106,8 @@ func TestValidate_RequiresFields(t *testing.T) {
 		"comment_added blank name and missing commentId":           {"CASE-1", TypeCommentAdded, `{"name":"","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","recipients":["r@x.com"]}`},
 		"comment_added blank name and missing caseId":              {"CASE-1", TypeCommentAdded, `{"name":"","projectId":"PROJ-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"comment_added missing caseId":                             {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
+		"comment_added abtTeam not a string":                       {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"abtTeam":7}`},
+		"comment_added noAbt not a bool":                           {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-1","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"],"noAbt":"yes"}`},
 		"comment_added caseId/entityId mismatch":                   {"CASE-1", TypeCommentAdded, `{"name":"n","projectId":"PROJ-1","caseId":"CASE-2","caseTitle":"t","caseComment":"c","commentId":"C-1","recipients":["r@x.com"]}`},
 		"status_changed missing newStatus":                         {"CASE-1", TypeStatusChanged, `{"projectId":"PROJ-1","caseId":"CASE-1","recipients":["r@x.com"]}`},
 		"status_changed missing projectId":                         {"CASE-1", TypeStatusChanged, `{"caseId":"CASE-1","newStatus":"Open","recipients":["r@x.com"]}`},

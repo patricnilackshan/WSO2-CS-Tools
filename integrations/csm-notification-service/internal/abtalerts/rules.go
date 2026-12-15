@@ -28,12 +28,17 @@ package abtalerts
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	// Notify hours name IANA zones; embedded so a container without
+	// zoneinfo still loads them.
+	_ "time/tzdata"
 )
 
 // AudiencePrefix namespaces a rule's Chat audience, so it can never collide
@@ -53,17 +58,23 @@ const (
 	KindSecurityReportWoW   Kind = "security_report_wow"
 	KindSecurityReportSLA   Kind = "security_report_sla"
 	KindEscalation          Kind = "escalation"
+	// KindFrustration is the "Customer frustration" card, posted when
+	// frustration detection flags a customer comment. No severity filter.
+	KindFrustration Kind = "frustration"
 )
 
 var knownKinds = map[Kind]bool{
 	KindCaseNew: true, KindCaseWoW: true, KindCaseSeverityChanged: true, KindCaseSLA: true,
 	KindSecurityReportNew: true, KindSecurityReportWoW: true, KindSecurityReportSLA: true,
-	KindEscalation: true,
+	KindEscalation: true, KindFrustration: true,
 }
 
 // hasSeverity reports whether a rule's severities filter kind: case alerts
-// only. Security reports carry no severity, and escalations post at any.
-func hasSeverity(kind Kind) bool { return strings.HasPrefix(string(kind), "case_") }
+// only. Security reports carry no severity, and escalations and frustration
+// post at any.
+func hasSeverity(kind Kind) bool {
+	return strings.HasPrefix(string(kind), "case_")
+}
 
 func isSLA(kind Kind) bool { return kind == KindCaseSLA || kind == KindSecurityReportSLA }
 
@@ -87,6 +98,18 @@ type Rule struct {
 	NoABT      bool
 	Options    []Option
 	WebhookURL string
+	// NotifyHours limits the space to a daily window; nil is any time.
+	NotifyHours *NotifyHours
+}
+
+// NotifyHours is a space's daily window, as entity-service returns it: From
+// and Until are "HH:MM" (24h) in TimeZone (an IANA name). From is included
+// and Until is not; Until before From wraps past midnight. NewSet treats
+// hours it cannot parse as any time.
+type NotifyHours struct {
+	From     string
+	Until    string
+	TimeZone string
 }
 
 // NoABTLabel names the "No ABT assigned" scope: a no-ABT rule's space in
@@ -110,7 +133,8 @@ func IsCustomSLALevel(level int) bool {
 // alert only. Team is the case's ABT (CRE team) name, "" when it has none or
 // it is unknown; NoABT is set only when entity-service confirmed the case's
 // account has no CRE team, the one case a "No ABT assigned" rule takes. An
-// empty Team without NoABT matches no rule.
+// empty Team without NoABT matches no rule. At is when the alert fires, for
+// a space's notify hours; zero is now.
 type Alert struct {
 	Team        string
 	NoABT       bool
@@ -118,6 +142,7 @@ type Alert struct {
 	Severity    string
 	OldSeverity string
 	SLALevel    int
+	At          time.Time
 }
 
 type compiledOption struct {
@@ -131,6 +156,68 @@ type compiledRule struct {
 	// noABT: the rule takes only alerts with no team (teams is empty).
 	noABT   bool
 	options map[Kind]compiledOption
+	// hours is the space's notify window; nil is any time.
+	hours *hoursWindow
+}
+
+// hoursWindow is a compiled NotifyHours: minutes after midnight in loc.
+type hoursWindow struct {
+	from, until int
+	loc         *time.Location
+}
+
+// includes reports whether t falls in the window, read in its zone: from
+// included, until not, wrapping past midnight when until < from.
+func (w *hoursWindow) includes(t time.Time) bool {
+	if w == nil {
+		return true
+	}
+	local := t.In(w.loc)
+	m := local.Hour()*60 + local.Minute()
+	if w.from < w.until {
+		return m >= w.from && m < w.until
+	}
+	return m >= w.from || m < w.until
+}
+
+// compileHours parses h; nil hours is any time. An error means the hours
+// are unusable, and the rule is then any time too.
+func compileHours(h *NotifyHours) (*hoursWindow, error) {
+	if h == nil {
+		return nil, nil
+	}
+	from, okFrom := parseClock(h.From)
+	until, okUntil := parseClock(h.Until)
+	if !okFrom || !okUntil {
+		return nil, fmt.Errorf("notify hours %q to %q are not HH:MM", h.From, h.Until)
+	}
+	if from == until {
+		return nil, fmt.Errorf("notify hours start and end at the same time (%s)", h.From)
+	}
+	zone := strings.TrimSpace(h.TimeZone)
+	if zone == "" || zone == "Local" {
+		return nil, fmt.Errorf("notify hours time zone %q is not an IANA name", h.TimeZone)
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, fmt.Errorf("notify hours time zone %q is unknown", h.TimeZone)
+	}
+	return &hoursWindow{from: from, until: until, loc: loc}, nil
+}
+
+// parseClock reads "HH:MM" (00:00 to 23:59) as minutes after midnight.
+func parseClock(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) != 5 || s[2] != ':' {
+		return 0, false
+	}
+	h, errH := strconv.Atoi(s[:2])
+	m, errM := strconv.Atoi(s[3:])
+	if errH != nil || errM != nil || s[0] == '+' || s[0] == '-' || s[3] == '+' || s[3] == '-' ||
+		h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
 }
 
 // takesTeam reports whether the rule takes an alert of team (normalized): a
@@ -154,6 +241,9 @@ type Set struct {
 	labels map[string][]string
 	// skipped is each rule NewSet left out, with why, for the load's log.
 	skipped []string
+	// hoursIgnored is each kept rule whose notify hours could not be used
+	// (it posts at any time), with why, for the load's log.
+	hoursIgnored []string
 }
 
 // AudienceFor is the audience of the Chat space webhookURL posts to: a
@@ -239,6 +329,12 @@ func NewSet(rules []Rule) *Set {
 			set.skipped = append(set.skipped, id+": no team, or no alert it can post")
 			continue
 		}
+		hours, err := compileHours(r.NotifyHours)
+		if err != nil {
+			// Never drop the space for its hours: it posts at any time.
+			set.hoursIgnored = append(set.hoursIgnored, id+": "+err.Error()+"; posting at any time")
+		}
+		cr.hours = hours
 		cr.audience = AudienceFor(webhook)
 		set.labels[cr.audience] = append(set.labels[cr.audience], ruleLabel(r.Name, id, cr.noABT))
 		// Every webhook of a space, in rule id order: a card goes through
@@ -286,6 +382,15 @@ func (s *Set) LoadSummary() (rules, spaces int, customLevels bool, skipped []str
 	return len(s.rules), len(s.spaces), s.hasCustom, s.skipped
 }
 
+// HoursIgnored lists each kept rule whose notify hours could not be used, so
+// it posts at any time, with why, for the rules refresh's log.
+func (s *Set) HoursIgnored() []string {
+	if s == nil {
+		return nil
+	}
+	return s.hoursIgnored
+}
+
 // Spaces returns each audience's webhook URLs, the first to try first, for
 // notifications.GoogleChatClient.SetABTAlertSpaces. The URLs are credentials:
 // never log the map.
@@ -298,19 +403,25 @@ func (s *Set) Spaces() map[string][]string {
 
 // Match returns the sorted, distinct audiences of the rules that take a, or
 // nil. An alert with no team matches only no-ABT rules, and only when
-// a.NoABT confirms it has none; one with a team never does (takesTeam). An unknown severity passes any filter, so an alert is never dropped for
-// a value the publisher did not send. A severity change passes when its old or
-// its new severity is in the filter.
+// a.NoABT confirms it has none; one with a team never does (takesTeam). An
+// unknown severity passes any filter, so an alert is never dropped for a value
+// the publisher did not send. A severity change passes when its old or its new
+// severity is in the filter. A rule whose notify hours leave out a.At (zero:
+// now) is left out: that space gets no card for this alert, now or later.
 func (s *Set) Match(a Alert) []string {
 	if s == nil {
 		return nil
 	}
 	team := normalizeTeam(a.Team)
 	sev, old := SeverityCode(a.Severity), SeverityCode(a.OldSeverity)
+	at := a.At
+	if at.IsZero() {
+		at = time.Now()
+	}
 	var audiences []string
 	for _, r := range s.rules {
 		o, ok := r.options[a.Kind]
-		if !r.takesTeam(team, a.NoABT) || !ok {
+		if !r.takesTeam(team, a.NoABT) || !ok || !r.hours.includes(at) {
 			continue
 		}
 		if hasSeverity(a.Kind) && len(o.severities) > 0 && !severityPasses(o.severities, a.Kind, sev, old) {

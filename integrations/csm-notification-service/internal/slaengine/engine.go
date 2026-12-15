@@ -1733,8 +1733,9 @@ func (e *Engine) sendBreachAlert(ctx context.Context, meta ClockMeta, caseID, cl
 		abtTeam, noABT := abtSLATeam(meta, state)
 		card := notifications.ABTSLAAlert(clockType, tierLabel(tier), securityReport, meta.Priority,
 			abtTeam, meta.Product, caseNumber, meta.WSO2CaseID, meta.CaseTitle, caseLink)
+		// At: a space's notify hours are checked against the engine's clock.
 		abtAudiences := e.abtAlerts.Match(abtalerts.Alert{
-			Team: abtTeam, NoABT: noABT, Kind: kind, Severity: meta.Priority, SLALevel: tier,
+			Team: abtTeam, NoABT: noABT, Kind: kind, Severity: meta.Priority, SLALevel: tier, At: e.clock(),
 		})
 		if len(abtAudiences) > 0 {
 			e.enqueueABTSLACards(ctx, abtSLAJob{

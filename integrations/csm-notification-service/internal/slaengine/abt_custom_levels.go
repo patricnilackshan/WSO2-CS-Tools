@@ -623,8 +623,10 @@ func (c *ABTLevelChecker) post(
 	}
 	card := notifications.ABTSLAAlert(clockType, tierLabel(level), securityReport, meta.Priority,
 		team, meta.Product, caseNumber, meta.WSO2CaseID, meta.CaseTitle, c.links.CSMLink(caseID))
+	// At: the post's own time, for a space's notify hours. A space off duty
+	// gets no card, and the level still counts as handled (never held).
 	audiences := c.rules.Match(abtalerts.Alert{
-		Team: team, NoABT: noABT, Kind: kind, Severity: meta.Priority, SLALevel: level,
+		Team: team, NoABT: noABT, Kind: kind, Severity: meta.Priority, SLALevel: level, At: c.now(),
 	})
 	results := abtalerts.PostAll(ctx, audiences, func(ctx context.Context, audience string) error {
 		return c.cards.SendABTCaseAlert(ctx, audience, card)

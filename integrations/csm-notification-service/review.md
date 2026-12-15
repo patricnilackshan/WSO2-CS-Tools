@@ -257,3 +257,7 @@ review catches it too.
       parked all 4 Poster workers on its token, so other spaces' cards queued behind them and timed out unsent.
 - [ ] A behavior change updates `abt-e2e.sh`'s expectations in the same commit, and the script runs on a fresh seed:
       giving back an unposted level left it expecting "90% posted once" (failed 4 times), and it found no ABT account.
+- [ ] A new enum value is checked against every rule derived from a name prefix: a `case_frustration` kind would
+      have taken the `case_` severity filter (`hasSeverity`) though it has no severity; it was renamed `frustration`.
+- [ ] A time-of-day filter reads the caller's clock (`Alert.At` from `d.clock()`/`e.clock()`), not `time.Now()`
+      inside the matcher, or tests that pin the clock cannot pin which spaces are on duty.

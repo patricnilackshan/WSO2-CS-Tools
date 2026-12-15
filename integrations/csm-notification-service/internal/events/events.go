@@ -426,6 +426,12 @@ type CommentAddedPayload struct {
 	// what makes the comment email omit an announcement's commenter name.
 	CaseType       string `json:"caseType,omitempty"`
 	EngagementType string `json:"engagementType,omitempty"`
+	// ABTTeam and NoABT are read only by the ABT "Customer frustration" card
+	// (dispatch.sendFrustrationABTAlerts), with the same meaning as on
+	// StatusChangedPayload. Strict decode: deploy this service before an
+	// entity-service that sends them.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // StatusChangedPayload is TypeStatusChanged's payload. See
