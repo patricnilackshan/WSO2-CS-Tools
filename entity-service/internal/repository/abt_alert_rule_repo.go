@@ -116,6 +116,7 @@ type ABTAlertRuleRow struct {
 	TeamName       string
 	NoABT          bool // cases whose account has no ABT (0393)
 	Options        []domain.ABTAlertOption
+	NotifyHours    *domain.ABTAlertNotifyHours // nil is any time (0396)
 	WebhookHint    *string
 	WebhookSetAt   *time.Time
 	WebhookSetBy   *string
@@ -127,9 +128,10 @@ type ABTAlertRuleRow struct {
 
 // ABTAlertRuleWrite is a space's settable fields, already validated.
 type ABTAlertRuleWrite struct {
-	TeamKey string // "" for every ABT, or for no ABT when NoABT
-	NoABT   bool
-	Options []domain.ABTAlertOption
+	TeamKey     string // "" for every ABT, or for no ABT when NoABT
+	NoABT       bool
+	Options     []domain.ABTAlertOption
+	NotifyHours *domain.ABTAlertNotifyHours // nil is any time; From and Until are "HH:MM"
 }
 
 // ABTAlertRuleChange turns a space as it is now, under its row lock, into
@@ -259,21 +261,35 @@ const abtAlertRuleSelect = `
 	                                 ORDER BY array_position($1::text[], o.kind))
 	                   FROM abt_alert_rule_option o WHERE o.rule_id = r.id), '[]'),
 	       r.webhook_hint, r.webhook_set_at, r.webhook_set_by,
-	       r.last_test_at, r.last_test_status, r.updated_by, r.updated_on
+	       r.last_test_at, r.last_test_status, r.updated_by, r.updated_on,
+	       to_char(r.notify_from, 'HH24:MI'), to_char(r.notify_until, 'HH24:MI'), r.notify_time_zone
 	  FROM abt_alert_rule r
 	  LEFT JOIN team t ON t.key = r.team_key`
 
 func scanABTAlertRule(row pgx.Row) (ABTAlertRuleRow, error) {
 	var v ABTAlertRuleRow
 	var options []byte
+	var from, until, zone *string
 	if err := row.Scan(&v.ID, &v.TeamKey, &v.TeamName, &v.NoABT, &options, &v.WebhookHint, &v.WebhookSetAt, &v.WebhookSetBy,
-		&v.LastTestAt, &v.LastTestStatus, &v.UpdatedBy, &v.UpdatedOn); err != nil {
+		&v.LastTestAt, &v.LastTestStatus, &v.UpdatedBy, &v.UpdatedOn, &from, &until, &zone); err != nil {
 		return v, err
+	}
+	// abt_alert_rule_notify_hours_check keeps the three set or NULL together.
+	if from != nil && until != nil && zone != nil {
+		v.NotifyHours = &domain.ABTAlertNotifyHours{From: *from, Until: *until, TimeZone: *zone}
 	}
 	if err := json.Unmarshal(options, &v.Options); err != nil {
 		return v, fmt.Errorf("decode abt alert rule options: %w", err)
 	}
 	return v, nil
+}
+
+// notifyHoursArgs are a space's hours as query arguments: all nil for any time.
+func notifyHoursArgs(h *domain.ABTAlertNotifyHours) (from, until, zone *string) {
+	if h == nil {
+		return nil, nil, nil
+	}
+	return &h.From, &h.Until, &h.TimeZone
 }
 
 // replaceABTAlertOptions makes the space's options exactly opts. Unchanged
@@ -359,10 +375,12 @@ func (r *abtAlertRuleRepository) CreateRule(
 			}
 		}
 		var id string
+		from, until, zone := notifyHoursArgs(w.NotifyHours)
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO abt_alert_rule (created_by, updated_by, team_key, no_abt, webhook_hint, webhook_set_at, webhook_set_by)
-			VALUES ($1, $1, NULLIF($2, ''), $4, $3, now(), $1)
-			RETURNING id::text`, actor, w.TeamKey, hint, w.NoABT).Scan(&id); err != nil {
+			INSERT INTO abt_alert_rule (created_by, updated_by, team_key, no_abt, webhook_hint, webhook_set_at, webhook_set_by,
+			                            notify_from, notify_until, notify_time_zone)
+			VALUES ($1, $1, NULLIF($2, ''), $4, $3, now(), $1, $5::time, $6::time, $7)
+			RETURNING id::text`, actor, w.TeamKey, hint, w.NoABT, from, until, zone).Scan(&id); err != nil {
 			return fmt.Errorf("create abt alert rule: %w", err)
 		}
 		if err := replaceABTAlertOptions(ctx, tx, id, w.Options); err != nil {
@@ -430,10 +448,12 @@ func (r *abtAlertRuleRepository) UpdateRule(
 		// clock_timestamp(), not now(): now() is when this transaction began,
 		// which may be before a change that committed while it waited on the
 		// lock, and updatedOn (expectedUpdatedOn) must never go backwards.
+		from, until, zone := notifyHoursArgs(w.NotifyHours)
 		if _, err := tx.Exec(ctx, `
 			UPDATE abt_alert_rule
-			   SET team_key = NULLIF($2, ''), no_abt = $4, updated_by = $3, updated_on = clock_timestamp()
-			 WHERE id = $1::uuid`, id, w.TeamKey, actor, w.NoABT); err != nil {
+			   SET team_key = NULLIF($2, ''), no_abt = $4, updated_by = $3, updated_on = clock_timestamp(),
+			       notify_from = $5::time, notify_until = $6::time, notify_time_zone = $7
+			 WHERE id = $1::uuid`, id, w.TeamKey, actor, w.NoABT, from, until, zone); err != nil {
 			return fmt.Errorf("update abt alert rule: %w", err)
 		}
 		if err := replaceABTAlertOptions(ctx, tx, id, w.Options); err != nil {

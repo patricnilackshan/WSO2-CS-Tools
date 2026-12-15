@@ -25,6 +25,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	// The notification hours' zones are checked with time.LoadLocation, which
+	// needs zone data a container image may lack.
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"github.com/wso2-open-operations/cs-tools/entity-service/internal/apierror"
@@ -239,7 +242,7 @@ func newABTTeams(rows []domain.ABTAlertTeam) abtTeams {
 
 func ruleView(r repository.ABTAlertRuleRow) domain.ABTAlertRule {
 	v := domain.ABTAlertRule{
-		ID: r.ID, NoABT: r.NoABT, Options: optionViews(r.Options),
+		ID: r.ID, NoABT: r.NoABT, Options: optionViews(r.Options), NotifyHours: r.NotifyHours,
 		WebhookSetAt: r.WebhookSetAt, LastTestAt: r.LastTestAt,
 		UpdatedBy: r.UpdatedBy, UpdatedOn: r.UpdatedOn,
 	}
@@ -401,16 +404,24 @@ func checkABTScope(req domain.SaveABTAlertRuleRequest) error {
 
 // isSLALevel reports whether level is a checkpoint an SLA alert may pick.
 func isSLALevel(level int) bool {
-	return level >= domain.ABTAlertSLALevelMin && level <= domain.ABTAlertSLALevelMax &&
-		level%domain.ABTAlertSLALevelStep == 0
+	return slices.Contains(domain.ABTAlertSLALevels, level)
 }
 
-// normalizeOption checks that only case alerts carry severities and that an
-// SLA alert, and only an SLA alert, carries one to three SLA levels,
-// de-duplicated and in ascending order.
+// errABTSLALevel refuses a checkpoint outside domain.ABTAlertSLALevels.
+var errABTSLALevel = &apierror.ValidationError{Msg: "SLA checkpoints can be 50, 75, 80, 85, 90, 95 or 100%"}
+
+// takesSeverities reports whether an alert of kind is filtered by severity:
+// the case alerts (case_*). Customer frustration, like escalation, is not one.
+func takesSeverities(kind string) bool {
+	return strings.HasPrefix(kind, "case_")
+}
+
+// normalizeOption checks that only case alerts (not customer frustration)
+// carry severities and that an SLA alert, and only an SLA alert, carries one
+// to three SLA levels, de-duplicated and in ascending order.
 func normalizeOption(kind string, o domain.ABTAlertOption) (domain.ABTAlertOption, error) {
 	out := domain.ABTAlertOption{Kind: kind, Severities: []string{}, SLALevels: []int{}}
-	if len(o.Severities) > 0 && !strings.HasPrefix(kind, "case_") {
+	if len(o.Severities) > 0 && !takesSeverities(kind) {
 		return out, &apierror.ValidationError{Msg: kind + " takes no severities"}
 	}
 	sevs, err := pickKnown(kind+" severities", o.Severities, abtAlertSeverities, strings.ToUpper)
@@ -427,8 +438,7 @@ func normalizeOption(kind string, o domain.ABTAlertOption) (domain.ABTAlertOptio
 			continue
 		}
 		if !isSLALevel(level) {
-			return out, &apierror.ValidationError{Msg: fmt.Sprintf("SLA levels may only be multiples of %d from %d to %d",
-				domain.ABTAlertSLALevelStep, domain.ABTAlertSLALevelMin, domain.ABTAlertSLALevelMax)}
+			return out, errABTSLALevel
 		}
 		out.SLALevels = append(out.SLALevels, level)
 	}
@@ -441,6 +451,72 @@ func normalizeOption(kind string, o domain.ABTAlertOption) (domain.ABTAlertOptio
 		return out, &apierror.ValidationError{Msg: kind + " needs at least one SLA level"}
 	}
 	return out, nil
+}
+
+// abtTimeZoneMax is abt_alert_rule.notify_time_zone's length (VARCHAR(64)).
+const abtTimeZoneMax = 64
+
+// errABTNotifyBoth refuses a request that both sets and clears the hours.
+var errABTNotifyBoth = &apierror.ValidationError{
+	Msg: "send notifyHours to set the notification hours or notifyAnyTime true to clear them, not both"}
+
+// checkNotifyRequest refuses notifyHours with notifyAnyTime, and notifyAnyTime
+// false, which says nothing about the hours, then checks the hours sent. It
+// returns them normalized (nil when none were sent).
+func checkNotifyRequest(req domain.SaveABTAlertRuleRequest) (*domain.ABTAlertNotifyHours, error) {
+	if req.NotifyHours != nil && req.NotifyAnyTime != nil {
+		return nil, errABTNotifyBoth
+	}
+	if req.NotifyAnyTime != nil && !*req.NotifyAnyTime {
+		return nil, &apierror.ValidationError{
+			Msg: "notifyAnyTime can only be true, to clear the notification hours; send notifyHours to set them"}
+	}
+	if req.NotifyHours == nil {
+		return nil, nil
+	}
+	return normalizeNotifyHours(*req.NotifyHours)
+}
+
+// normalizeNotifyHours checks a space's notification hours: from and until
+// are 24-hour "HH:MM" times that differ (until before from wraps past
+// midnight) and timeZone is an IANA zone name. The zone is kept as sent,
+// trimmed; "Local" and "" are refused, since they mean the server's zone.
+func normalizeNotifyHours(h domain.ABTAlertNotifyHours) (*domain.ABTAlertNotifyHours, error) {
+	from, until := strings.TrimSpace(h.From), strings.TrimSpace(h.Until)
+	if !isClockTime(from) || !isClockTime(until) {
+		return nil, &apierror.ValidationError{
+			Msg: "the notification hours must be times of day written as HH:MM, from 00:00 to 23:59"}
+	}
+	if from == until {
+		return nil, &apierror.ValidationError{
+			Msg: "the notification hours must start and end at different times; for any time, send notifyAnyTime true"}
+	}
+	zone := strings.TrimSpace(h.TimeZone)
+	if zone == "" || zone == "Local" || utf8.RuneCountInString(zone) > abtTimeZoneMax {
+		return nil, errABTTimeZone
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return nil, errABTTimeZone
+	}
+	return &domain.ABTAlertNotifyHours{From: from, Until: until, TimeZone: zone}, nil
+}
+
+// errABTTimeZone refuses a zone time.LoadLocation does not know.
+var errABTTimeZone = &apierror.ValidationError{
+	Msg: "the notification hours need a time zone name such as Asia/Colombo or America/New_York"}
+
+// isClockTime reports whether s is a 24-hour "HH:MM" time, 00:00 to 23:59.
+func isClockTime(s string) bool {
+	if len(s) != 5 || s[2] != ':' {
+		return false
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	hour, minute := int(s[0]-'0')*10+int(s[1]-'0'), int(s[3]-'0')*10+int(s[4]-'0')
+	return hour < 24 && minute < 60
 }
 
 // pickKnown returns the values of got that are in known, normalized by norm,
@@ -479,8 +555,12 @@ func (s *abtAlertRuleService) Create(
 	if err := checkABTScope(req); err != nil {
 		return domain.ABTAlertRule{}, err
 	}
+	hours, err := checkNotifyRequest(req)
+	if err != nil {
+		return domain.ABTAlertRule{}, err
+	}
 	// Every ABT is a choice, never the default for a missing team.
-	var w repository.ABTAlertRuleWrite
+	w := repository.ABTAlertRuleWrite{NotifyHours: hours}
 	switch {
 	case req.NoABT != nil && *req.NoABT:
 		w.NoABT = true
@@ -578,9 +658,15 @@ func (s *abtAlertRuleService) Update(
 		return domain.ABTAlertRule{}, &apierror.ValidationError{
 			Msg: `noAbt false needs a teamKey: an ABT's key, or "" for every ABT`}
 	}
+	hours, err := checkNotifyRequest(req)
+	if err != nil {
+		return domain.ABTAlertRule{}, err
+	}
 	// A change with nothing in it would still stamp who changed the space.
-	if req.TeamKey == nil && req.NoABT == nil && req.Options == nil && strings.TrimSpace(derefString(req.WebhookURL)) == "" {
-		return domain.ABTAlertRule{}, &apierror.ValidationError{Msg: "nothing to change: send teamKey, noAbt, options or webhookUrl"}
+	if req.TeamKey == nil && req.NoABT == nil && req.Options == nil && req.NotifyHours == nil && req.NotifyAnyTime == nil &&
+		strings.TrimSpace(derefString(req.WebhookURL)) == "" {
+		return domain.ABTAlertRule{}, &apierror.ValidationError{
+			Msg: "nothing to change: send teamKey, noAbt, options, notifyHours, notifyAnyTime or webhookUrl"}
 	}
 	var webhook, hint string
 	if url := strings.TrimSpace(derefString(req.WebhookURL)); url != "" {
@@ -603,7 +689,14 @@ func (s *abtAlertRuleService) Update(
 		if req.ExpectedUpdatedOn != nil && !cur.UpdatedOn.Equal(*req.ExpectedUpdatedOn) {
 			return repository.ABTAlertRuleWrite{}, errABTSpaceChanged
 		}
-		w := repository.ABTAlertRuleWrite{TeamKey: cur.TeamKey, NoABT: cur.NoABT, Options: cur.Options}
+		w := repository.ABTAlertRuleWrite{TeamKey: cur.TeamKey, NoABT: cur.NoABT, Options: cur.Options,
+			NotifyHours: cur.NotifyHours}
+		switch {
+		case hours != nil:
+			w.NotifyHours = hours
+		case req.NotifyAnyTime != nil: // true: checkNotifyRequest refuses false
+			w.NotifyHours = nil
+		}
 		switch {
 		case req.NoABT != nil && *req.NoABT:
 			w.TeamKey, w.NoABT = "", true
@@ -817,7 +910,8 @@ func (s *abtAlertRuleService) Runtime(ctx context.Context) (domain.ABTAlertRunti
 			continue
 		}
 		out.Rules = append(out.Rules, domain.ABTAlertRuntimeRule{
-			ID: r.ID, Name: spaceName(r), Teams: names, NoABT: r.NoABT, Options: optionViews(r.Options), WebhookURL: url,
+			ID: r.ID, Name: spaceName(r), Teams: names, NoABT: r.NoABT, Options: optionViews(r.Options),
+			NotifyHours: r.NotifyHours, WebhookURL: url,
 		})
 	}
 	if len(notABT) > 0 {

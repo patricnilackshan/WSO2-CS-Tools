@@ -1,6 +1,6 @@
 # ABT case alerts
 
-Issue: wso2-open-operations/cs-tools#3724 · Status: In progress · Last updated: 2026-12-11
+Issue: wso2-open-operations/cs-tools#3724 · Status: In progress · Last updated: 2026-12-15
 
 ## Problem
 CRE teams want each ABT's case alerts in that ABT's own Google Chat space. The platform posts case alerts only to
@@ -14,6 +14,12 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
 - As a CRE lead, I want an SLA checkpoint of my own (for example 90%), so that the team acts before a breach.
   - Given a space with a 90% response checkpoint, when a clock reaches 90%, then the space gets one card for it, best
     effort: the check runs once per run with a lookup cap, so a card can arrive late or not at all.
+- As a CRE lead, I want each space to get cards only in its team's working hours, so that a space nobody watches at
+  night is not flooded and the night team's space gets them instead.
+  - Given LK spaces with hours 06:00-21:00 IST and an "All ABT teams" space with 21:00-06:00 IST, when a new Draco case
+    arrives at 23:00 IST, then only the "All ABT teams" space gets the card. Nothing is held for later.
+- As an ABT engineer, I want a card when a customer comment on my ABT's case reads as frustrated, so that we react
+  before it escalates.
 - As an ABT engineer, I want my ABT's new, WoW, escalated and at-risk cases in my team's space, so that I see them
   without watching the portal.
   - Given a space saved for Draco with the escalation alert on, when a Draco case is escalated, then the space gets a
@@ -40,13 +46,18 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
 
   A space's scope is one ABT (`teamKey`), every ABT (`teamKey` "") or no ABT (`noAbt` true, for cases whose account
   has no ABT; every-ABT spaces do not get them). `noAbt` true with a non-empty `teamKey` is a 400, as is `noAbt` false
-  alone on PATCH. A PATCH may send `expectedUpdatedOn` (the space's `updatedOn` as the editor opened it); if the
+  alone on PATCH. A space may have `notifyHours` (`{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo"}`:
+  24-hour `HH:MM`, `from` not equal to `until`, `until` before `from` wraps past midnight, an IANA zone); absent is any
+  time. A PATCH with `notifyHours` sets them, `notifyAnyTime: true` clears them, and neither keeps them; both, or
+  `notifyAnyTime` false, is a 400. Alert kinds include `frustration` (no severities or SLA levels, as `escalation`).
+  SLA checkpoints are 50, 75, 80, 85, 90, 95 or 100 (any other is a 400). A PATCH may send `expectedUpdatedOn` (the space's `updatedOn` as the editor opened it); if the
   space was saved since, it is a 409 and nothing is written. DELETE takes no `expectedUpdatedOn`. Spaces and the
-  runtime read carry `noAbt`; a no-ABT space's runtime `teams` is empty, and its test card names it "No ABT assigned".
+  runtime read carry `noAbt` and `notifyHours`; a no-ABT space's runtime `teams` is empty, and its test card names it
+  "No ABT assigned".
 
   **Changed (additive):** `case.status_changed` gains `team`, `severity`, `caseType`, `product` and `projectName`;
   `case.severity_changed` gains `projectName` and `caseType`; `case.escalated` gains `team`, `projectName`,
-  `wso2CaseId`, `productName` and `caseType`. Those three and `case.created` gain `abtTeam` (the case's CRE team, from
+  `wso2CaseId`, `productName` and `caseType`. Those three, `case.created` and `case.comment_added` gain `abtTeam` (the case's CRE team, from
   Postgres when ServiceNow's case view omits it; `team` is unchanged) and `noAbt` (true only when the account is known
   to have no ABT: no CRE team, or a CRE team that is not a CRE ABT, team type other than `cre-abt`; a failed lookup is
   unknown, so no space gets the case). csm-notification-service is the only strict
@@ -56,7 +67,8 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
 - **UI:** Team Schedule → Alert Settings → CRE, an "ABT case alerts" section: the spaces with their alerts, webhook
   hint and last test; a dialog for the ABT (or all ABTs, or "No ABT assigned" for cases whose account has no ABT), a
   switch per alert with S0-S4 filters on Cases alerts only (security reports and escalations go out at every
-  severity), 1-3 SLA checkpoints (multiples of 5 from 10 to 100) and the webhook URL. Changes are saved with the
+  severity; customer frustration has no choices), 1-3 SLA checkpoints (50, 75, 80, 85, 90, 95 or 100), the hours it
+  gets cards in (any time by default) and the webhook URL. Changes are saved with the
   tab's Submit; Send test is immediate.
   ABT and Americas Team leads, who have no CRE Settings view, get the section on the CRE tab with its own Submit.
 - **Data:** migration `0390_abt_alert_rules.sql` adds `abt_alert_rule` (one ABT, or every ABT when `team_key` is
@@ -70,13 +82,16 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
   row an admin already turned on. The audit admin screen refuses such a request when it is filed (400), and at
   approval (409, with the guard's refusal mapped to the same plain message). `0395_abt_alert_test_cooldown.sql` adds
   `abt_alert_test_cooldown`, the test card's two-minute wait per webhook URL, keyed by the URL's SHA-256, never the
-  URL (not audited: it holds no setting). All are safe to re-run: each audit step
+  URL (not audited: it holds no setting). `0396_abt_alert_rule_notify_hours.sql` adds `notify_from`, `notify_until`
+  and `notify_time_zone` (all three or none; audited with the space). `0397_abt_alert_rule_sla_levels_from_75.sql`
+  removes saved levels outside 50, 75, 80-100 (an SLA alert left with none gets 75) and narrows the CHECK.
+  `0398_abt_alert_rule_frustration.sql` allows `frustration` (not a `case_*` kind, so no severities). All are safe to re-run: each audit step
   runs only while its table's audit settings are as the migration left them, so a re-run keeps auditing an admin
   turned on.
   Roll back by setting `ABT_CASE_ALERTS_ENABLED=false` on csm-notification-service and restarting it; spaces stay
   saved. Do not remove its client id from `CASE_ALERTS_RUNTIME_CLIENT_IDS` to roll back: the same list limits the
   existing Case Alerts settings read, so that would cut its paging and room settings too. Dropping the tables is a
-  last resort: it loses every space and webhook, and re-applying needs the 0390–0395 rows removed from
+  last resort: it loses every space and webhook, and re-applying needs the 0390–0398 rows removed from
   `csm_migration_applied_migration`.
 - **Integrations:** csm-notification-service reloads the runtime list on its own loop, every
   `TEAM_CHAT_SPACES_REFRESH_INTERVAL` (5 minutes), and posts cards to Google Chat incoming webhooks. SLA checkpoint
@@ -98,11 +113,11 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
   several spaces saved with one URL, or a space removed and added again, cannot send that Chat space more test
   cards (429). A new or changed team is checked against
   the CRE ABTs in the write's own transaction, holding the team row, so a sync reclassifying it meanwhile gives 400.
-- **Limits:** up to 8 alerts, 5 severities and 3 SLA checkpoints per space; a card's spaces post together (8 at a
+- **Limits:** up to 9 alerts, 5 severities and 3 SLA checkpoints per space; a card's spaces post together (8 at a
   time, 15 s overall); the checkpoint check makes at most `ABT_SLA_CUSTOM_LEVELS_MAX_LOOKUPS` (300) lookups per run.
 - **Switches:** entity-service `CASE_EVENTS_ABT_FIELDS_ENABLED` (off by default) gates the fields WoW, severity-change
-  and escalation cards route on (their team, case type, …) and `abtTeam`/`noAbt` on all four events, `case.created`
-  included. Off, new-case cards still route on `case.created`'s existing `team` (no no-ABT spaces, no Postgres
+  and escalation cards route on (their team, case type, …) and `abtTeam`/`noAbt` on all five events, `case.created`
+  and `case.comment_added` included (off, frustration cards go to no ABT space). Off, new-case cards still route on `case.created`'s existing `team` (no no-ABT spaces, no Postgres
   fallback), and SLA cards are unaffected: they use `GET /sla-status/clock-state`, which is not gated. The ABT lookup
   runs only for an event that is sent, with its own 2 s timeout outside the event's publish timeout; on timeout the
   ABT is unknown. csm-notification-service `ABT_CASE_ALERTS_ENABLED` and `ABT_SLA_CUSTOM_LEVELS_ENABLED` (on, idle
@@ -120,10 +135,11 @@ Incident Monitor and a team's single space, with no per-ABT choice of alerts, se
 | The runtime read refuses every client unless named | It returns every space's webhook URL | Allowing any internal client, as Case Alerts does |
 | New event fields are off until enabled | Any deploy order is safe, and csm-notification-service can be rolled back alone | A fixed deploy order |
 | Webhooks must be https on `chat.googleapis.com`; no redirects | A person types the URL | Accepting any URL |
+| A card outside a space's hours is not sent to it, never held | Each team sets a space to cover its own hours; a held card would arrive stale | Queueing cards until the hours start |
+| SLA checkpoints only 50, 75 and 80-100 | Earlier checkpoints were noise; saved ones are removed (75 when none is left) | Keeping 10-70 |
 
 ## Out of scope
 - Threads and @mentions in ABT cards.
-- Time windows (cards post at all hours).
 - Cases with no email recipients: entity-service publishes these events only when a case has recipients (an
   internal service request with no WSO2 watchers has none; service requests get no ABT card anyway).
 - SRE, SME and incident alerts.

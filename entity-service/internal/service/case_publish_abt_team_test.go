@@ -97,7 +97,13 @@ func TestCaseABTTeam(t *testing.T) {
 	}
 }
 
-// abtTeamPublishers publish each of the four events for cv and return its raw payload.
+// publishABTComment publishes case.comment_added for a customer comment on cv.
+func publishABTComment(pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) {
+	req := domain.CreateCaseCommentRequest{CaseID: cv.ID, Type: domain.CommentTypeComment, Content: "still down"}
+	publishCommentAddedEvent(context.Background(), pub, nil, nil, resolve, cv, req, "c1", "Customer", "customer@example.com", false)
+}
+
+// abtTeamPublishers publish each of the five events for cv and return its raw payload.
 var abtTeamPublishers = map[string]func(t *testing.T, pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) []byte{
 	"case.created": func(t *testing.T, pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) []byte {
 		get := func(context.Context, string) (domain.CaseView, error) { return cv, nil }
@@ -111,6 +117,10 @@ var abtTeamPublishers = map[string]func(t *testing.T, pub *mockEventPublisher, c
 	"case.severity_changed": func(t *testing.T, pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) []byte {
 		publishSeverityChangedEvent(context.Background(), pub, nil, nil, resolve, cv.ID, "high", "critical", cv)
 		return onlyPayload(t, pub, events.TypeSeverityChanged)
+	},
+	"case.comment_added": func(t *testing.T, pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) []byte {
+		publishABTComment(pub, cv, resolve)
+		return onlyPayload(t, pub, events.TypeCommentAdded)
 	},
 	"case.escalated": func(t *testing.T, pub *mockEventPublisher, cv domain.CaseView, resolve accountCRETeamResolver) []byte {
 		cv.ID = escalationTestCaseID
@@ -146,7 +156,7 @@ func onlyPayload(t *testing.T, pub *mockEventPublisher, eventType events.Type) [
 	return pub.calls[0].payload
 }
 
-// Every publisher of the four events sets abtTeam and noAbt the same way, and
+// Every publisher of the five events sets abtTeam and noAbt the same way, and
 // leaves team as the case view has it.
 func TestABTTeamOnCaseEvents(t *testing.T) {
 	withABTFields(t)
@@ -202,7 +212,7 @@ func TestABTTeamOnCaseEvents_FlagOffStripsBoth(t *testing.T) {
 }
 
 // A Postgres that does not answer costs ABT routing only: the lookup gives up
-// after its own abtTeamLookupTimeout, the ABT is unknown, and each of the four
+// after its own abtTeamLookupTimeout, the ABT is unknown, and each of the five
 // events is still published with its whole publish budget left.
 func TestABTTeamOnCaseEvents_SlowLookupLeavesThePublishBudget(t *testing.T) {
 	withABTFields(t)
@@ -214,6 +224,7 @@ func TestABTTeamOnCaseEvents_SlowLookupLeavesThePublishBudget(t *testing.T) {
 		"case.status_changed":   publishStatusChangedTimeout,
 		"case.severity_changed": publishSeverityChangedTimeout,
 		"case.escalated":        publishCaseEscalatedTimeout,
+		"case.comment_added":    publishCommentAddedTimeout,
 	}
 	for event, publish := range abtTeamPublishers {
 		t.Run(event, func(t *testing.T) {
@@ -294,8 +305,8 @@ func TestABTTeamOnCaseEscalated_CancelledRequestStillResolves(t *testing.T) {
 	}
 }
 
-// A status or severity change that is not published (no watchers to email, no
-// project) does not ask Postgres for the ABT.
+// A status or severity change, or a comment, that is not published (no
+// watchers to email, no project) does not ask Postgres for the ABT.
 func TestABTTeamOnCaseEvents_NoLookupWhenNotPublished(t *testing.T) {
 	withABTFields(t)
 	noWatchers := abtCaseWithoutTeam()
@@ -311,6 +322,12 @@ func TestABTTeamOnCaseEvents_NoLookupWhenNotPublished(t *testing.T) {
 		},
 		"severity, no watchers": func(resolve accountCRETeamResolver, pub *mockEventPublisher) {
 			publishSeverityChangedEvent(context.Background(), pub, nil, nil, resolve, noWatchers.ID, "high", "critical", noWatchers)
+		},
+		"comment, no watchers": func(resolve accountCRETeamResolver, pub *mockEventPublisher) {
+			publishABTComment(pub, noWatchers, resolve)
+		},
+		"comment, no project": func(resolve accountCRETeamResolver, pub *mockEventPublisher) {
+			publishABTComment(pub, noProject, resolve)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

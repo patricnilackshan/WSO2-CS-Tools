@@ -653,13 +653,20 @@ any number of spaces.
 - **Security reports:** `security_report_new`, `security_report_wow`,
   `security_report_sla`. They carry no severity, so no filter.
 - **Escalations:** `escalation`, every level and severity.
+- **Customer frustration:** `frustration` (0398), a customer comment
+  csm-notification-service's frustration detection flags, on a case or a
+  security report; no filter.
 
-An SLA alert (`*_sla`) names one to three checkpoints, multiples of 5 from 10
-to 100% (0391). csm-notification-service's SLA engine posts 50, 75 and 100%;
+An SLA alert (`*_sla`) names one to three checkpoints: 50, 75, 80, 85, 90, 95
+or 100% (0397, which removed saved levels outside them; an alert left with
+none got 75). csm-notification-service's SLA engine posts 50, 75 and 100%;
 it posts any other level from the clock's live elapsed percentage. WoW is a
 case entering Waiting on WSO2 or Reopened (neither portal sets Reopened
 today). csm-notification-service posts one card per matching space, on top
-of Incident Monitor and the team spaces (its spec, §2.1.9).
+of Incident Monitor and the team spaces (its spec, §2.1.9). A space may have
+notification hours (`notifyHours`, 0396: `from`/`until` `HH:MM` in an IANA
+`timeZone`; `until` before `from` wraps midnight); outside them it gets no
+card, nothing is held. Without hours, any time.
 
 - **Who** (`whoIsAsking`). Whoever manages CRE's alert settings (the rule
   `case_alert_settings_service.go` shares: an admin, `AUTH_ADMIN_ROLES` or the
@@ -707,7 +714,8 @@ of Incident Monitor and the team spaces (its spec, §2.1.9).
   product's display name, for the email). These events are still published
   only when the case has email recipients (`case.escalated`: a WSO2
   recipient on the notification list), so without them there is no ABT card.
-  Those three and `case.created` also carry `abtTeam` and `noAbt` for
+  Those three, `case.created` and `case.comment_added` (for the frustration
+  card) also carry `abtTeam` and `noAbt` for
   routing: `abtTeam` is the case view's CRE team, else the account's from
   Postgres (`AccountCRETeam`, via the project; ServiceNow's case view may omit
   it), and `noAbt` is true only when that lookup worked and the account has no
@@ -724,9 +732,11 @@ of Incident Monitor and the team spaces (its spec, §2.1.9).
   csm-notification-service is live. To roll that service back, turn them off,
   let the new build drain the main topic and DLQ, then roll it back
   (`docs/specs/abt-case-alerts.md`).
-- **Editing.** A change with none of `teamKey`, `noAbt`, `options` or a
-  non-empty `webhookUrl` is refused (400), as are `noAbt` true with a
-  non-empty `teamKey` and `noAbt` false with no `teamKey`; CSM Portal sends no change when the dialog
+- **Editing.** A change with none of `teamKey`, `noAbt`, `options`,
+  `notifyHours`, `notifyAnyTime` or a non-empty `webhookUrl` is refused (400),
+  as are `noAbt` true with a non-empty `teamKey`, `noAbt` false with no
+  `teamKey`, and `notifyHours` with `notifyAnyTime` (true clears the hours,
+  false is refused); CSM Portal sends no change when the dialog
   matches the saved space. A space whose ABT the sync reclassifies keeps its
   team and can still be edited, but cannot be moved to another non-ABT team;
   a new team is checked against the ABTs read after the space's row lock.

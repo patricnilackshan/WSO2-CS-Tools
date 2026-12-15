@@ -28,18 +28,21 @@ type ABTAlertTeam struct {
 // Case alerts (case_*) take severities; SLA alerts (*_sla) take SLA levels.
 var ABTAlertKinds = []string{
 	"case_new", "case_wow", "case_severity_changed", "case_sla",
-	"security_report_new", "security_report_wow", "security_report_sla", "escalation",
+	"security_report_new", "security_report_wow", "security_report_sla",
+	"escalation", ABTAlertKindFrustration,
 }
 
-// An SLA alert posts at up to ABTAlertMaxSLALevels checkpoints, in percent
-// of a clock: multiples of ABTAlertSLALevelStep from ABTAlertSLALevelMin to
-// ABTAlertSLALevelMax (migration 0391).
-const (
-	ABTAlertSLALevelMin  = 10
-	ABTAlertSLALevelMax  = 100
-	ABTAlertSLALevelStep = 5
-	ABTAlertMaxSLALevels = 3
-)
+// ABTAlertKindFrustration is a customer comment csm-notification-service's
+// frustration detection flags (migration 0398), on a case or a security
+// report. It takes no severities and no SLA levels, as escalation.
+const ABTAlertKindFrustration = "frustration"
+
+// ABTAlertSLALevels are the checkpoints, in percent of a clock, an SLA alert
+// may pick, up to ABTAlertMaxSLALevels of them (migration 0397).
+var ABTAlertSLALevels = []int{50, 75, 80, 85, 90, 95, 100}
+
+// ABTAlertMaxSLALevels is how many checkpoints an SLA alert may pick.
+const ABTAlertMaxSLALevels = 3
 
 // ABTAlertOption is one alert a space takes. Severities (empty is every
 // severity) apply to case alerts only; SLALevels (one to three checkpoints)
@@ -50,22 +53,33 @@ type ABTAlertOption struct {
 	SLALevels  []int    `json:"slaLevels"`
 }
 
+// ABTAlertNotifyHours is when a space gets cards: from From until Until
+// ("HH:MM", 24-hour) in TimeZone (an IANA name). Until before From wraps past
+// midnight (21:00 to 06:00). A card outside them is not sent to the space.
+type ABTAlertNotifyHours struct {
+	From     string `json:"from"`
+	Until    string `json:"until"`
+	TimeZone string `json:"timeZone"`
+}
+
 // ABTAlertRule is an ABT case alert space as people see it. Team is nil for
 // every ABT and for a no-ABT space (NoABT, cases whose account has no ABT).
 // The webhook URL is write-only, so only its hint is returned.
 type ABTAlertRule struct {
-	ID             string           `json:"id"`
-	Team           *ABTAlertTeam    `json:"team"`
-	NoABT          bool             `json:"noAbt"`
-	Options        []ABTAlertOption `json:"options"`
-	HasWebhook     bool             `json:"hasWebhook"`
-	WebhookHint    string           `json:"webhookHint,omitempty"`
-	WebhookSetAt   *time.Time       `json:"webhookSetAt,omitempty"`
-	WebhookSetBy   string           `json:"webhookSetBy,omitempty"`
-	LastTestAt     *time.Time       `json:"lastTestAt,omitempty"`
-	LastTestStatus string           `json:"lastTestStatus,omitempty"`
-	UpdatedBy      string           `json:"updatedBy"`
-	UpdatedOn      time.Time        `json:"updatedOn"`
+	ID      string           `json:"id"`
+	Team    *ABTAlertTeam    `json:"team"`
+	NoABT   bool             `json:"noAbt"`
+	Options []ABTAlertOption `json:"options"`
+	// NotifyHours is when the space gets cards; nil (absent) is any time.
+	NotifyHours    *ABTAlertNotifyHours `json:"notifyHours,omitempty"`
+	HasWebhook     bool                 `json:"hasWebhook"`
+	WebhookHint    string               `json:"webhookHint,omitempty"`
+	WebhookSetAt   *time.Time           `json:"webhookSetAt,omitempty"`
+	WebhookSetBy   string               `json:"webhookSetBy,omitempty"`
+	LastTestAt     *time.Time           `json:"lastTestAt,omitempty"`
+	LastTestStatus string               `json:"lastTestStatus,omitempty"`
+	UpdatedBy      string               `json:"updatedBy"`
+	UpdatedOn      time.Time            `json:"updatedOn"`
 	// CanEdit is whether the caller may change, remove or test the space.
 	// Always true today; kept so a narrower rule needs no new field.
 	CanEdit bool `json:"canEdit"`
@@ -96,12 +110,18 @@ type ABTAlertRulesResponse struct {
 // ExpectedUpdatedOn (PATCH only; ignored on create) is the space's updatedOn
 // as the editor read it: when it no longer matches the saved space, the change
 // is refused (409) and nothing is written. Absent, the change is merged as is.
+//
+// NotifyHours sets the space's hours. NotifyAnyTime true clears them (any
+// time); neither keeps them on PATCH, and a create without NotifyHours is any
+// time. Both together, or NotifyAnyTime false, are refused.
 type SaveABTAlertRuleRequest struct {
-	TeamKey           *string           `json:"teamKey,omitempty"`
-	NoABT             *bool             `json:"noAbt,omitempty"`
-	Options           *[]ABTAlertOption `json:"options,omitempty"`
-	WebhookURL        *string           `json:"webhookUrl,omitempty"`
-	ExpectedUpdatedOn *time.Time        `json:"expectedUpdatedOn,omitempty"`
+	TeamKey           *string              `json:"teamKey,omitempty"`
+	NoABT             *bool                `json:"noAbt,omitempty"`
+	Options           *[]ABTAlertOption    `json:"options,omitempty"`
+	NotifyHours       *ABTAlertNotifyHours `json:"notifyHours,omitempty"`
+	NotifyAnyTime     *bool                `json:"notifyAnyTime,omitempty"`
+	WebhookURL        *string              `json:"webhookUrl,omitempty"`
+	ExpectedUpdatedOn *time.Time           `json:"expectedUpdatedOn,omitempty"`
 }
 
 // ABTAlertTestCardResponse is the result of sending a space's test card.
@@ -114,12 +134,14 @@ type ABTAlertTestCardResponse struct {
 // are names because case events carry names; Name is for its logs. A NoABT
 // space has no teams and gets the cases whose account has no ABT.
 type ABTAlertRuntimeRule struct {
-	ID         string           `json:"id"`
-	Name       string           `json:"name"`
-	Teams      []string         `json:"teams"`
-	NoABT      bool             `json:"noAbt"`
-	Options    []ABTAlertOption `json:"options"`
-	WebhookURL string           `json:"webhookUrl"`
+	ID      string           `json:"id"`
+	Name    string           `json:"name"`
+	Teams   []string         `json:"teams"`
+	NoABT   bool             `json:"noAbt"`
+	Options []ABTAlertOption `json:"options"`
+	// NotifyHours: as ABTAlertRule's; absent is any time.
+	NotifyHours *ABTAlertNotifyHours `json:"notifyHours,omitempty"`
+	WebhookURL  string               `json:"webhookUrl"`
 }
 
 // ABTAlertRuntime is GET /team-schedule/abt-alerts/runtime.

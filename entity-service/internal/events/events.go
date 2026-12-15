@@ -248,6 +248,11 @@ type CommentAddedPayload struct {
 	// non-engagement case-like type.
 	CaseType       string `json:"caseType,omitempty"`
 	EngagementType string `json:"engagementType,omitempty"`
+	// ABTTeam and NoABT: see CaseCreatedPayload's own doc comment. They route
+	// csm-notification-service's customer frustration card to the case's ABT
+	// case alert spaces.
+	ABTTeam string `json:"abtTeam,omitempty"`
+	NoABT   bool   `json:"noAbt,omitempty"`
 }
 
 // KBArticlePublishedPayload is the Payload shape for

@@ -19,7 +19,8 @@ package events
 import "sync/atomic"
 
 // abtFieldsOn sends the ABT case alert fields on case.created,
-// case.status_changed, case.severity_changed and case.escalated. Off (the zero
+// case.status_changed, case.severity_changed, case.escalated and
+// case.comment_added. Off (the zero
 // value) unless cmd/api/main.go turns it on from CASE_EVENTS_ABT_FIELDS_ENABLED
 // ("true"), so anything that publishes without that wiring sends the payloads
 // as they were before ABT case alerts.
@@ -69,6 +70,15 @@ func (p CaseEscalatedPayload) ABTGated() CaseEscalatedPayload {
 // ABTGated is p as published: without ABTTeam and NoABT when the ABT case
 // alert fields are off. Every other field was sent before ABT case alerts.
 func (p CaseCreatedPayload) ABTGated() CaseCreatedPayload {
+	if !ABTFieldsEnabled() {
+		p.ABTTeam, p.NoABT = "", false
+	}
+	return p
+}
+
+// ABTGated is p as published: without ABTTeam and NoABT when the ABT case
+// alert fields are off. Every other field was sent before ABT case alerts.
+func (p CommentAddedPayload) ABTGated() CommentAddedPayload {
 	if !ABTFieldsEnabled() {
 		p.ABTTeam, p.NoABT = "", false
 	}

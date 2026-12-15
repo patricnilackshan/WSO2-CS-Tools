@@ -38,11 +38,13 @@ func TestABTGated(t *testing.T) {
 		ProductName: "APIM", CaseType: "CASE", ABTTeam: "Draco", NoABT: true}
 	created := CaseCreatedPayload{CaseID: "C1", ProjectName: "P", CaseType: "CASE", Team: "Draco",
 		ABTTeam: "Draco", NoABT: true}
+	comment := CommentAddedPayload{CaseID: "C1", ProjectID: "P", CaseType: "CASE", Team: "Draco",
+		ABTTeam: "Draco", NoABT: true}
 	encode := func() map[string]string {
 		out := map[string]string{}
 		for name, v := range map[string]any{
 			"status": status.ABTGated(), "severity": severity.ABTGated(), "escalated": escalated.ABTGated(),
-			"created": created.ABTGated(),
+			"created": created.ABTGated(), "comment": comment.ABTGated(),
 		} {
 			b, err := json.Marshal(v)
 			if err != nil {
@@ -54,6 +56,13 @@ func TestABTGated(t *testing.T) {
 	}
 
 	for name, js := range encode() {
+		if name == "comment" {
+			// Its caseType was sent before; it has no projectName.
+			if !strings.Contains(js, `"abtTeam":"Draco"`) || !strings.Contains(js, `"noAbt":true`) {
+				t.Errorf("on: %s = %s, want the ABT fields", name, js)
+			}
+			continue
+		}
 		if !strings.Contains(js, `"projectName":"P"`) || !strings.Contains(js, `"caseType":"CASE"`) ||
 			!strings.Contains(js, `"abtTeam":"Draco"`) || !strings.Contains(js, `"noAbt":true`) {
 			t.Errorf("on: %s = %s, want the ABT fields", name, js)
@@ -67,6 +76,7 @@ func TestABTGated(t *testing.T) {
 		"severity":  {"projectName", "caseType", "abtTeam", "noAbt"},
 		"escalated": {"team", "projectName", "wso2CaseId", "productName", "caseType", "abtTeam", "noAbt"},
 		"created":   {"abtTeam", "noAbt"},
+		"comment":   {"abtTeam", "noAbt"},
 	}
 	for name, keys := range gone {
 		for _, k := range keys {
@@ -80,6 +90,12 @@ func TestABTGated(t *testing.T) {
 	}
 	if !strings.Contains(got["severity"], `"team":"Draco"`) || !strings.Contains(got["severity"], `"product":"APIM"`) {
 		t.Errorf("off: severity dropped fields it sent before ABT case alerts: %s", got["severity"])
+	}
+	// case.comment_added's team and type were sent before ABT case alerts.
+	for _, kept := range []string{`"team":"Draco"`, `"caseType":"CASE"`, `"projectId":"P"`} {
+		if !strings.Contains(got["comment"], kept) {
+			t.Errorf("off: comment dropped %s, sent before ABT case alerts: %s", kept, got["comment"])
+		}
 	}
 	// case.created's team, project and type were sent before ABT case alerts.
 	for _, kept := range []string{`"team":"Draco"`, `"projectName":"P"`, `"caseType":"CASE"`} {
@@ -152,6 +168,11 @@ func TestABTGated_OffByDefaultSendsThePrePRFields(t *testing.T) {
 		"case.escalated": {filledJSONKeys[CaseEscalatedPayload](t), sorted("caseId", "caseNumber", "caseTitle",
 			"severity", "accountName", "product", "environment", "assignedEngineerEmail", "escalationId",
 			"previousLevel", "currentLevel", "reason", "actorEmail", "escalatedOn", "recipients")},
+		"case.comment_added": {filledJSONKeys[CommentAddedPayload](t), sorted("name", "projectId", "caseId",
+			"caseNumber", "wso2CaseId", "caseTitle", "caseComment", "caseCommentTruncated", "commentId",
+			"isInternalNote", "recipients", "customerRecipients", "recipientUserIds", "authorEmail", "product", "team",
+			"isEvaluationAccount", "projectOnboardingStatus", "isSupportEngineerResponse", "caseType",
+			"engagementType")},
 	} {
 		if !slices.Equal(tc.got, tc.want) {
 			t.Errorf("%s off: keys %v, want the pre-ABT %v", name, tc.got, tc.want)

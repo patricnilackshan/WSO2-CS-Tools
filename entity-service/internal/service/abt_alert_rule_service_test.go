@@ -152,7 +152,8 @@ func (f *fakeABTRepo) CreateRule(
 	f.actor = actor
 	f.nextID++
 	id := "bbbbbbbb-0000-0000-0000-00000000000" + string(rune('0'+f.nextID))
-	r := &repository.ABTAlertRuleRow{ID: id, Options: w.Options, WebhookHint: &hint, NoABT: w.NoABT}
+	r := &repository.ABTAlertRuleRow{ID: id, Options: w.Options, WebhookHint: &hint, NoABT: w.NoABT,
+		NotifyHours: w.NotifyHours}
 	f.setTeam(r, w.TeamKey)
 	f.rules[id] = r
 	f.order = append(f.order, id)
@@ -194,6 +195,7 @@ func (f *fakeABTRepo) updateRule(
 	r.UpdatedOn = r.UpdatedOn.Add(time.Second)
 	r.Options = w.Options
 	r.NoABT = w.NoABT
+	r.NotifyHours = w.NotifyHours
 	f.setTeam(r, w.TeamKey)
 	if url != "" {
 		r.WebhookHint, r.LastTestStatus = &hint, nil
@@ -596,19 +598,19 @@ func TestABTAlertRules_RefusedCallers(t *testing.T) {
 }
 
 func TestABTAlertRules_Create(t *testing.T) {
-	t.Run("any three SLA levels", func(t *testing.T) {
+	t.Run("any three of the SLA levels", func(t *testing.T) {
 		repo := newFakeABTRepo()
 		svc, _ := newABTRules(repo)
 		rule, err := svc.Create(asPerson("cre.rota@example.com"), domain.SaveABTAlertRuleRequest{
 			TeamKey: strp("vega"),
 			// Three levels, one listed twice.
-			Options:    opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{90, 100, 10, 90}}),
+			Options:    opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{90, 100, 80, 90}}),
 			WebhookURL: strp(testChatWebhook),
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		if got := rule.Options[0].SLALevels; !slices.Equal(got, []int{10, 90, 100}) {
+		if got := rule.Options[0].SLALevels; !slices.Equal(got, []int{80, 90, 100}) {
 			t.Errorf("SLA levels = %v, want de-duplicated and ascending", got)
 		}
 	})
@@ -708,8 +710,27 @@ func TestABTAlertRules_CreateRefused(t *testing.T) {
 		{"an SLA level off the 5% steps", func(r *domain.SaveABTAlertRuleRequest) {
 			r.Options = opts(domain.ABTAlertOption{Kind: "security_report_sla", SLALevels: []int{62}})
 		}},
-		{"an SLA level below 10%", func(r *domain.SaveABTAlertRuleRequest) {
-			r.Options = opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{5}})
+		{"an SLA level below 50%", func(r *domain.SaveABTAlertRuleRequest) {
+			r.Options = opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{45}})
+		}},
+		{"a removed SLA level, 10%", func(r *domain.SaveABTAlertRuleRequest) {
+			r.Options = opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{10, 75}})
+		}},
+		{"a removed SLA level, 60%", func(r *domain.SaveABTAlertRuleRequest) {
+			r.Options = opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{60}})
+		}},
+		{"a severity on customer frustration", func(r *domain.SaveABTAlertRuleRequest) {
+			r.Options = opts(domain.ABTAlertOption{Kind: "frustration", Severities: []string{"S1"}})
+		}},
+		{"SLA levels on customer frustration", func(r *domain.SaveABTAlertRuleRequest) {
+			r.Options = opts(domain.ABTAlertOption{Kind: "frustration", SLALevels: []int{75}})
+		}},
+		{"notification hours and any time", func(r *domain.SaveABTAlertRuleRequest) {
+			r.NotifyHours, r.NotifyAnyTime = &domain.ABTAlertNotifyHours{From: "06:00", Until: "21:00",
+				TimeZone: "Asia/Colombo"}, boolPtr(true)
+		}},
+		{"bad notification hours", func(r *domain.SaveABTAlertRuleRequest) {
+			r.NotifyHours = &domain.ABTAlertNotifyHours{From: "6:00", Until: "21:00", TimeZone: "Asia/Colombo"}
 		}},
 		{"an SLA level past 100%", func(r *domain.SaveABTAlertRuleRequest) {
 			r.Options = opts(domain.ABTAlertOption{Kind: "case_sla", SLALevels: []int{105}})

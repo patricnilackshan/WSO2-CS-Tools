@@ -528,7 +528,11 @@ func TestABTAlertRuleRepo_Integration_Constraints(t *testing.T) {
 		"an SLA alert with no level":      {Kind: "case_sla"},
 		"an SLA level off the 5% steps":   {Kind: "case_sla", SLALevels: []int{62}},
 		"an SLA level below 10%":          {Kind: "case_sla", SLALevels: []int{5}},
-		"four SLA levels":                 {Kind: "case_sla", SLALevels: []int{25, 50, 75, 100}},
+		"a removed SLA level, 10%":        {Kind: "case_sla", SLALevels: []int{10}},
+		"a removed SLA level, 60%":        {Kind: "security_report_sla", SLALevels: []int{60, 100}},
+		"a severity on frustration":       {Kind: "frustration", Severities: []string{"S1"}},
+		"SLA levels on frustration":       {Kind: "frustration", SLALevels: []int{75}},
+		"four SLA levels":                 {Kind: "case_sla", SLALevels: []int{50, 75, 90, 100}},
 		"SLA levels on a new-case alert":  {Kind: "case_new", SLALevels: []int{50}},
 	} {
 		w := ABTAlertRuleWrite{TeamKey: fx.draco.key, Options: []domain.ABTAlertOption{opt}}
@@ -536,16 +540,16 @@ func TestABTAlertRuleRepo_Integration_Constraints(t *testing.T) {
 			t.Errorf("%s: saved, want the database to refuse it", name)
 		}
 	}
-	// Custom levels (0391) are kept as saved.
+	// Custom levels (0391, 0397) are kept as saved.
 	custom := ABTAlertRuleWrite{TeamKey: fx.draco.key,
-		Options: []domain.ABTAlertOption{{Kind: "case_sla", SLALevels: []int{10, 60, 100}}}}
+		Options: []domain.ABTAlertOption{{Kind: "case_sla", SLALevels: []int{80, 95, 100}}}}
 	customRow, err := repo.CreateRule(ctx, fx.actor, custom, abtFixtureWebhook, "h")
 	if err != nil {
 		t.Fatalf("custom SLA levels: %v", err)
 	}
 	id := customRow.ID
 	if got, err := repo.GetRule(ctx, id); err != nil || got == nil ||
-		!slices.Equal(got.Options[0].SLALevels, []int{10, 60, 100}) {
+		!slices.Equal(got.Options[0].SLALevels, []int{80, 95, 100}) {
 		t.Errorf("custom SLA levels read back as %+v (%v)", got, err)
 	}
 	w := ABTAlertRuleWrite{TeamKey: "no-such-team", Options: []domain.ABTAlertOption{{Kind: "case_wow"}}}

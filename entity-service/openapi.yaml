@@ -19979,7 +19979,8 @@ paths:
         options (at least one) and webhookUrl are required, and a scope:
         teamKey (one CRE ABT, or empty for every ABT) or noAbt true (cases
         whose account has no ABT). noAbt true with a non-empty teamKey is
-        refused with 400. An ABT may have any number of spaces.
+        refused with 400. notifyHours is optional (absent is any time). An
+        ABT may have any number of spaces.
       operationId: createABTAlertRule
       requestBody:
         required: true
@@ -20032,7 +20033,9 @@ paths:
         two-minute test cooldown. noAbt true moves the space to no ABT; a
         teamKey moves it to that scope. noAbt true with a non-empty teamKey,
         noAbt false with no teamKey, or a body with none of teamKey, noAbt,
-        options or a non-empty webhookUrl is refused with 400. With
+        options, notifyHours, notifyAnyTime or a non-empty webhookUrl is
+        refused with 400. notifyHours sets the hours and notifyAnyTime true
+        clears them; both together is a 400. With
         expectedUpdatedOn (the space's updatedOn as the editor read it), a
         space saved by anyone since is refused with 409 and nothing is
         written; without it the change is merged into the space as it is.
@@ -40963,8 +40966,10 @@ components:
       type: object
       required: [kind, severities, slaLevels]
       description: >
-        One alert a space takes. Severities apply to case alerts only (empty is
-        every severity); SLA levels to SLA alerts only.
+        One alert a space takes. Severities apply to case alerts (case_*) only
+        (empty is every severity); SLA levels to SLA alerts only. frustration
+        is a customer comment frustration detection flags, on a case or a
+        security report.
       properties:
         kind:
           type: string
@@ -40973,6 +40978,7 @@ components:
             - case_wow
             - case_severity_changed
             - case_sla
+            - frustration
             - security_report_new
             - security_report_wow
             - security_report_sla
@@ -40983,10 +40989,10 @@ components:
         slaLevels:
           type: array
           description: >
-            One to three checkpoints for an SLA alert (none otherwise), multiples
-            of 5 from 10 to 100, in ascending order.
+            One to three checkpoints for an SLA alert (none otherwise): 50, 75,
+            80, 85, 90, 95 or 100, in ascending order. Any other level is a 400.
           maxItems: 3
-          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+          items: { type: integer, enum: [50, 75, 80, 85, 90, 95, 100] }
     ABTAlertOptionInput:
       type: object
       required: [kind]
@@ -41004,7 +41010,7 @@ components:
             slaLevels: { maxItems: 0 }
         - properties:
             kind:
-              enum: [security_report_new, security_report_wow, escalation]
+              enum: [frustration, security_report_new, security_report_wow, escalation]
             severities: { maxItems: 0 }
             slaLevels: { maxItems: 0 }
         - required: [slaLevels]
@@ -41026,6 +41032,7 @@ components:
             - case_wow
             - case_severity_changed
             - case_sla
+            - frustration
             - security_report_new
             - security_report_wow
             - security_report_sla
@@ -41036,10 +41043,22 @@ components:
         slaLevels:
           type: array
           description: >
-            One to three checkpoints for an SLA alert (none otherwise), multiples
-            of 5 from 10 to 100, in ascending order.
+            One to three checkpoints for an SLA alert (none otherwise): 50, 75,
+            80, 85, 90, 95 or 100, in ascending order. Any other level is a 400.
           maxItems: 3
-          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+          items: { type: integer, enum: [50, 75, 80, 85, 90, 95, 100] }
+    ABTAlertNotifyHours:
+      type: object
+      required: [from, until, timeZone]
+      additionalProperties: false
+      description: >
+        When a space gets cards: from until until in timeZone. until before from
+        wraps past midnight (21:00 to 06:00). A card outside them is not sent to
+        the space, not held.
+      properties:
+        from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '06:00', description: '24-hour HH:MM.' }
+        until: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: '21:00', description: '24-hour HH:MM; not equal to from.' }
+        timeZone: { type: string, maxLength: 64, example: Asia/Colombo, description: 'An IANA time zone name.' }
     ABTAlertRule:
       type: object
       required: [id, team, noAbt, options, hasWebhook, updatedBy, updatedOn, canEdit]
@@ -41057,6 +41076,9 @@ components:
         options:
           type: array
           items: { $ref: '#/components/schemas/ABTAlertOption' }
+        notifyHours:
+          allOf: [{ $ref: '#/components/schemas/ABTAlertNotifyHours' }]
+          description: The space's notification hours; absent for any time.
         hasWebhook: { type: boolean }
         webhookHint: { type: string, maxLength: 64, example: "spaces/AAAAabcdefg · …wxyz", description: "The space id and the last characters of the URL's token; a long space id is cut short and ends in an ellipsis. The URL itself is never returned." }
         webhookSetAt: { type: string, format: date-time }
@@ -41097,6 +41119,15 @@ components:
         options:
           type: array
           items: { $ref: '#/components/schemas/ABTAlertOptionInput' }
+        notifyHours:
+          allOf: [{ $ref: '#/components/schemas/ABTAlertNotifyHours' }]
+          description: >
+            Sets the space's notification hours. Absent on PATCH keeps them; absent
+            on create is any time. Not with notifyAnyTime (400).
+        notifyAnyTime:
+          type: boolean
+          enum: [true]
+          description: 'True clears the notification hours (any time). Not with notifyHours; false is a 400.'
         webhookUrl: { type: string, maxLength: 2048, writeOnly: true, description: 'Write-only.' }
         expectedUpdatedOn:
           type: string
@@ -41133,6 +41164,9 @@ components:
               options:
                 type: array
                 items: { $ref: '#/components/schemas/ABTAlertOption' }
+              notifyHours:
+                allOf: [{ $ref: '#/components/schemas/ABTAlertNotifyHours' }]
+                description: The space gets cards only in these hours; absent for any time.
               webhookUrl: { type: string }
     CaseAlertRuntimeSettings:
       type: object

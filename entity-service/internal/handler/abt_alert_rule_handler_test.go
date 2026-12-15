@@ -146,6 +146,27 @@ func TestABTAlertRuleHandler_PassesNoABT(t *testing.T) {
 	}
 }
 
+// notifyHours and notifyAnyTime reach the service as sent, and stay nil when
+// absent.
+func TestABTAlertRuleHandler_PassesNotifyHours(t *testing.T) {
+	svc := &stubABTAlertRuleService{}
+	rec := httptest.NewRecorder()
+	NewABTAlertRuleHandler(svc).UpdateRule(rec, abtRequest(http.MethodPatch,
+		`{"notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo"}}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+	want := domain.ABTAlertNotifyHours{From: "06:00", Until: "21:00", TimeZone: "Asia/Colombo"}
+	if svc.req.NotifyHours == nil || *svc.req.NotifyHours != want || svc.req.NotifyAnyTime != nil {
+		t.Errorf("service got %+v, want only the hours", svc.req)
+	}
+	svc = &stubABTAlertRuleService{}
+	NewABTAlertRuleHandler(svc).UpdateRule(httptest.NewRecorder(), abtRequest(http.MethodPatch, `{"notifyAnyTime":true}`))
+	if svc.req.NotifyAnyTime == nil || !*svc.req.NotifyAnyTime || svc.req.NotifyHours != nil {
+		t.Errorf("service got %+v, want only notifyAnyTime true", svc.req)
+	}
+}
+
 // A body with a field the request does not have, or that is not JSON, is
 // refused before the service sees it.
 func TestABTAlertRuleHandler_RefusesBadBodies(t *testing.T) {
@@ -153,6 +174,7 @@ func TestABTAlertRuleHandler_RefusesBadBodies(t *testing.T) {
 		"unknown field":                `{"teamKey":"draco","webhook":"u"}`,
 		"not JSON":                     `{`,
 		"expectedUpdatedOn not a time": `{"teamKey":"draco","expectedUpdatedOn":"yesterday"}`,
+		"an unknown hours field":       `{"teamKey":"draco","notifyHours":{"from":"06:00","until":"21:00","zone":"UTC"}}`,
 	} {
 		for _, route := range []struct {
 			method string

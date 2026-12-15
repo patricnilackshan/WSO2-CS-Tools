@@ -28,12 +28,12 @@
 #   access      the Draco and Americas leads may see and change spaces; an
 #               engineer may not
 #   validation  refusals: no team, a non-Chat webhook, four SLA levels, a level
-#               off the 5% steps
+#               not on the 50, 75, 80-100% list
 #   events      case events reach exactly the spaces whose ABT, alert and
 #               severity match; a case with no ABT reaches only the no-ABT
 #               space; engagements and service requests reach none
 #   sla         a 1-hour response clock at ~92%: the engine's 75% tier and the
-#               custom 90% post, 30% is skipped (too late), 95% waits, and 90%,
+#               custom 90% post, 80% is skipped (too late), 95% waits, and 90%,
 #               refused by Chat, is given back and tried again each tick. With
 #               no account on a CRE ABT (a fresh seed), one is lent an ABT for
 #               the run and given back on exit
@@ -405,7 +405,7 @@ check_validation() {
 no team, not even every ABT (csm-portal-backend)|A new space needs an ABT|{"options":[{"kind":"case_new"}],"webhookUrl":"$(webhook V1)"}
 four SLA checkpoints (csm-portal-backend)|Send only a space's ABT|{"teamKey":"draco","options":[{"kind":"case_sla","slaLevels":[25,50,75,100]}],"webhookUrl":"$(webhook V2)"}
 a webhook that is not Google Chat (entity-service)|the webhook URL|{"teamKey":"draco","options":[{"kind":"case_new"}],"webhookUrl":"https://example.com/v1/spaces/X/messages"}
-an SLA checkpoint off the 5% steps (entity-service)|SLA levels may only be multiples of 5|{"teamKey":"draco","options":[{"kind":"case_sla","slaLevels":[62]}],"webhookUrl":"$(webhook V3)"}
+an SLA checkpoint not on the list (entity-service)|SLA checkpoints can be 50, 75, 80, 85, 90, 95 or 100%|{"teamKey":"draco","options":[{"kind":"case_sla","slaLevels":[60]}],"webhookUrl":"$(webhook V3)"}
 CASES
 }
 
@@ -575,7 +575,7 @@ SQL
   redis ZADD sla:wake "$(date +%s)" "$SLA_CASE|response|75" >/dev/null
   pass "seeded a 1-hour response clock at ~92% on case $SLA_CASE"
 
-  # One tick posts the engine's 75% and the custom 90%, passes 30% and waits on 95%.
+  # One tick posts the engine's 75% and the custom 90%, passes 80% and waits on 95%.
   local got="" i
   for i in $(seq 1 45); do
     got=$(posted "$since" "$SLA_CASE" | ours)
@@ -585,10 +585,10 @@ SQL
   sleep 2
   expect_spaces "SLA engine 75% and custom 90%" "$since" "$SLA_CASE" Sla75 Sla90
   if notification_logs "$since" | grep -F "caseId=$SLA_CASE " |
-    grep -q 'passed too long ago, not posting.*level=30'; then
-    pass "30% passed long ago: claimed without a card"
+    grep -qE 'passed too long ago, not posting.*level=80( |$)'; then
+    pass "80% passed long ago: claimed without a card"
   else
-    fail "30% passed long ago: claimed without a card" "no 'passed too long ago' line for level 30"
+    fail "80% passed long ago: claimed without a card" "no 'passed too long ago' line for level 80"
   fi
   [[ "$(redis --scan --pattern "sla:abt-level-claimed:$SLA_CASE|response|95|*" | wc -l | tr -d ' ')" == 0 ]] &&
     pass "95% not reached: not claimed" || fail "95% not reached: not claimed"
@@ -699,7 +699,7 @@ SQL
     create_space VegaSeverity vega '[{"kind":"case_severity_changed","severities":["S1"]}]' &&
     create_space Sla75 "$SLA_TEAM_KEY" '[{"kind":"case_sla","slaLevels":[75]}]' &&
     create_space Sla90 "$SLA_TEAM_KEY" '[{"kind":"case_sla","slaLevels":[90]}]' &&
-    create_space Sla30 "$SLA_TEAM_KEY" '[{"kind":"case_sla","slaLevels":[30]}]' &&
+    create_space Sla80 "$SLA_TEAM_KEY" '[{"kind":"case_sla","slaLevels":[80]}]' &&
     create_space Sla95 "$SLA_TEAM_KEY" '[{"kind":"case_sla","slaLevels":[95]}]' &&
     create_space NoABT -noabt '[{"kind":"case_new"},{"kind":"case_wow"}]' &&
     pass "saved 8 test spaces through the gateway" || exit 1

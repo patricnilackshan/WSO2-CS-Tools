@@ -1228,11 +1228,14 @@ func publishIncidentCreatedEvent(ctx context.Context, publisher EventPublisherSe
 // is likewise resolved by each caller (isSupportEngineerAuthorSN here,
 // caseService.isSupportEngineerAuthor on the Postgres side) rather than
 // looked up here, since "is this author a support engineer" is answered via
-// a different mechanism on each data source.
-func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveProjectOnboardingInfo func(context.Context, string) (string, bool, error), cv domain.CaseView, req domain.CreateCaseCommentRequest, commentID, authorName, authorEmail string, isSupportEngineerResponse bool) {
+// a different mechanism on each data source. resolveAccountCRETeam gives
+// abtTeam/noAbt (caseABTTeam), for csm-notification-service's customer
+// frustration card to the case's ABT case alert spaces.
+func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherService, resolveAccountDefaultWatcherEmails func(context.Context, string) ([]string, error), resolveProjectOnboardingInfo func(context.Context, string) (string, bool, error), resolveAccountCRETeam accountCRETeamResolver, cv domain.CaseView, req domain.CreateCaseCommentRequest, commentID, authorName, authorEmail string, isSupportEngineerResponse bool) {
 	if publisher == nil {
 		return
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, publishCommentAddedTimeout)
 	defer cancel()
 
@@ -1272,6 +1275,16 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 
 	caseComment, caseCommentTruncated := stripInlineBase64Images(req.Content)
 
+	// Only for an event that is sent, and as in publishStatusChangedEvent: the ABT lookup runs on the parent
+	// context with its own timeout, and the publish gets back the time it took.
+	remaining := publishCommentAddedTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	abtTeam, noABT := caseABTTeam(parent, resolveAccountCRETeam, cv, "create comment")
+	pubCtx, pubCancel := context.WithTimeout(parent, remaining)
+	defer pubCancel()
+
 	payload, err := json.Marshal(events.CommentAddedPayload{
 		Name:                      authorName,
 		ProjectID:                 cv.ProjectDetails.ID,
@@ -1294,12 +1307,14 @@ func publishCommentAddedEvent(ctx context.Context, publisher EventPublisherServi
 		IsSupportEngineerResponse: isSupportEngineerResponse,
 		CaseType:                  strings.ToUpper(derefString(cv.Type)),
 		EngagementType:            derefString(cv.EngagementType),
-	})
+		ABTTeam:                   abtTeam,
+		NoABT:                     noABT,
+	}.ABTGated())
 	if err != nil {
 		slog.ErrorContext(ctx, "create comment: encode case.comment_added payload failed", "caseId", req.CaseID, "error", err)
 		return
 	}
-	if err := publisher.Publish(ctx, events.TypeCommentAdded, req.CaseID, payload); err != nil {
+	if err := publisher.Publish(pubCtx, events.TypeCommentAdded, req.CaseID, payload); err != nil {
 		// Not logging err itself — see publishCaseCreatedEvent's matching
 		// log line for why.
 		slog.ErrorContext(ctx, "create comment: publish case.comment_added failed", "caseId", req.CaseID)
