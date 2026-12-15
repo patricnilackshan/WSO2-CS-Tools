@@ -255,8 +255,10 @@ until the list has loaded with `canView` (nothing on an error either), so other 
   If a list read drops the ABT a new space had chosen, the picker goes back to `CHOOSE_ABT`, so what it shows is
   always what would be saved.
   One grid (`.abt-matrix`): a switch per alert and a column per severity; an off row keeps its cells, disabled. Under
-  each SLA alert, `SLACheckpoints` holds 1–3 levels (`MAX_SLA_LEVELS`, any 5% from 10 to 100), added by a select plus
-  an Add button (arrow keys add nothing), starting at 50/75/100. A team a sync stopped being an ABT is kept and shown
+  each SLA alert, `SLACheckpoints` holds 1–3 levels (`MAX_SLA_LEVELS`; `SLA_LEVEL_CHOICES` is 50, 75, 80, 85, 90, 95,
+  100, all entity-service allows), added by a select plus an Add button (arrow keys add nothing), starting at
+  50/75/100. "Customer frustration" (`frustration`) is its own group after Escalations (it covers cases and security reports), a switch with no severities or checkpoints
+  (`takesSeverities` is false for it). A team a sync stopped being an ABT is kept and shown
   as "<name> (no longer an ABT)"; never let a missing team fall back to "All ABT teams", which would widen the space.
 - **No ABT assigned.** A space for cases with no ABT team (`noAbt`, team null), offered after "All ABT teams"
   (`NO_ABT_VALUE` in the picker) to whoever may pick every ABT, and sorted right after every ABT's spaces. Its scope
@@ -265,6 +267,18 @@ until the list has loaded with `canView` (nothing on an error either), so other 
 - **Table.** `optionGroups` gives a space's alerts, one line per group (cases, security reports, escalations); each row shows its last test; the summary counts changes not
   submitted; a pending edit of a space removed elsewhere shows as such, with only Undo. A row's Undo moves focus to
   its Edit (else Remove, else Add when the row is gone). Send test's name starts with its text ("Send test to …").
+- **Hours.** "Notify only between" (off is any time) shows From, Until (`type="time"`, 06:00 and 21:00 by default)
+  and a Time zone (`TIME_ZONES`: IST default, PT, ET, UTC, UK; a zone saved by another client is kept as an extra
+  option). Until before From wraps past midnight; the same time is refused under the hours. A create sends
+  `notifyHours` only when on. A change sends `notifyHours` only when the hours differ from the saved ones
+  (`sameHours`) and `notifyAnyTime: true` only when saved hours were switched off, so switching off and on again
+  is no change. The table's Hours column reads "06:00–21:00 IST" or "Any time" (`hoursText`).
+- **Coverage warning.** `coverageGaps` (pure, in `abtAlertRules.ts`, unit-tested with fixed dates) works on the rows
+  as they will be after Submit, removals left out. Per alert kind, for each ABT with a space of its own taking it,
+  the union of those spaces' and every-ABT spaces' hours; every-ABT and No ABT spaces are their own scopes. Each
+  zone's clock is read minute by minute over today's IST day (`Intl`), so DST is followed. A space with no hours,
+  or a zone the browser does not know, is on duty all day. Severities and checkpoints are not compared. Each gap
+  reads "Draco: Customer frustration has no space on duty 21:00–06:00 IST." above the table.
 - **Playwright:** `tests/e2e/specs/team-schedule/abt-case-alerts.spec.ts` (needs `E2E_POSTGRES_CONTAINER`). Its
   locators are the dialog's accessible names: rename one, update it.
 

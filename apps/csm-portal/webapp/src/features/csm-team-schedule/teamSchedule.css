@@ -3616,10 +3616,40 @@
 .csm-ts .abt-rules .abt-acts > .cas-sub { white-space: normal; min-width: 16ch; }
 .csm-ts .abt-rules .abt-pending { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
 /* The pending chip and its Undo, in the space column, stay full contrast. */
-.csm-ts .abt-rules tr.abt-removing td:nth-child(-n+2),
+.csm-ts .abt-rules tr.abt-removing td:nth-child(-n+3),
 .csm-ts .abt-rules tr.abt-removing td.abt-space > code,
 .csm-ts .abt-rules tr.abt-removing td.abt-space > .cas-sub { opacity: .55; text-decoration: line-through; }
 .csm-ts .abt-alerts .abt-tbl-wrap { overflow-x: auto; min-width: 0; }
+.csm-ts .abt-rules td.abt-when { white-space: nowrap; }
+/* Where an alert's spaces leave hours with no one on duty: a warning, not an error. */
+.csm-ts .abt-alerts .abt-coverage { padding: 8px 12px; border: 1px solid var(--line-2);
+  border-left: 3px solid var(--warn); border-radius: 8px; font-size: 12.5px; color: var(--ink); }
+.csm-ts .abt-alerts .abt-coverage p { margin: 0 0 4px; }
+.csm-ts .abt-alerts .abt-coverage ul { margin: 0; padding-left: 18px; }
+/* A space's hours in the dialog: a switch, then From, Until and Time zone. */
+.csm-ts .abt-rule-form .abt-hours { display: grid; gap: 6px; }
+.csm-ts .abt-rule-form .abt-hours .cp-help { margin: 0; }
+.csm-ts .cas-edit.abt-rule-form .abt-hours label.abt-switch { display: flex; flex-direction: row; align-items: center;
+  gap: 8px; min-height: 32px; color: var(--ink); font-size: 12.5px; cursor: pointer; }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input { appearance: none; -webkit-appearance: none;
+  flex: none; position: relative; width: 30px; height: 18px; margin: 0; padding: 0; border-radius: 999px;
+  background: var(--line-2); border: 0; cursor: pointer; transition: background .15s; }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input::before { content: ""; position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25);
+  transition: transform .15s; }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input:checked { background: var(--accent); }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input:checked::before { transform: translateX(12px); }
+.csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input:focus-visible { outline: none; box-shadow: var(--focus); }
+.csm-ts .abt-rule-form .abt-hours-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px; }
+.csm-ts .abt-rule-form .abt-hours-row input[type="time"] { height: 32px; padding: 0 10px;
+  border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.csm-ts .abt-rule-form .abt-hours-row input[type="time"]:focus-visible { outline: none; border-color: var(--accent);
+  box-shadow: var(--focus); }
+@media (prefers-reduced-motion: reduce) {
+  .csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input,
+  .csm-ts .cas-dlg .cas-edit.abt-rule-form .abt-hours .abt-switch input::before { transition: none; }
+}
 .csm-ts .abt-alerts > .cas-submit { margin-top: 4px; }
 /* An SLA alert's checkpoints: one line under the alert, no rule between them. */
 .csm-ts .abt-matrix tbody tr:not(.abt-group) + tr.abt-sla:not(.abt-group) td { border-top: 0; }

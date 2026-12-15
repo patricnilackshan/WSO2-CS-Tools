@@ -24,7 +24,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import { BackendApiError, useBackendApi } from "@api/backend/client";
-import type { ABTAlertOption, ABTAlertRule, ABTAlertRules } from "../types";
+import type { ABTAlertNotifyHours, ABTAlertOption, ABTAlertRule, ABTAlertRules } from "../types";
 
 const RULES_KEY = ["team-schedule", "abt-alerts", "rules"] as const;
 const BASE = "/team-schedule/abt-alerts/rules";
@@ -65,6 +65,11 @@ export interface ABTAlertRuleInput {
   noAbt?: true;
   options?: ABTAlertOption[];
   webhookUrl?: string;
+  /** Sets the space's hours. On a change, sent only when they changed. */
+  notifyHours?: ABTAlertNotifyHours;
+  /** On a change: clears the space's hours (any time). Never sent with
+   *  notifyHours, nor on a create. */
+  notifyAnyTime?: true;
   /** On a change: the space's updatedOn when the edit began. If the space
    *  changed since, entity-service answers 409 and saves nothing, so a change
    *  made from an old copy never reverts another lead's. */

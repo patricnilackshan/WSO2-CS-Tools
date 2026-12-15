@@ -344,6 +344,7 @@ describe("ABTCaseAlertSpaces", () => {
       "Security reports: WoW",
       "Security reports: SLA alerts",
       "Escalations: Every escalation",
+      "Customer frustration: Cases and security reports",
     ]);
     expect(within(grid).getByRole("switch", { name: "Cases: New" })).toBeChecked();
     expect(within(grid).getByLabelText("Cases: New S2", { exact: false })).toBeEnabled();
@@ -368,6 +369,12 @@ describe("ABTCaseAlertSpaces", () => {
       "50%×75%×100% (violated)×",
     );
     expect(within(grid).queryByLabelText("Escalations: Every escalation S0", { exact: false })).not.toBeInTheDocument();
+    // Customer frustration is a switch alone: no severities, no checkpoints.
+    expect(within(grid).getByRole("switch", { name: "Customer frustration: Cases and security reports" })).not.toBeChecked();
+    expect(within(grid).queryByLabelText("Customer frustration: Cases and security reports S0", { exact: false })).not.toBeInTheDocument();
+    expect(
+      within(grid).queryByRole("group", { name: "Customer frustration: Cases and security reports checkpoints" }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps an alert's picks while it is switched off", () => {
@@ -478,7 +485,7 @@ describe("ABTCaseAlertSpaces", () => {
     expect(pending()).toEqual(["ABT space for Orion changed"]);
   });
 
-  it("picks up to three SLA checkpoints of any 5% from 10 to 100, saved in order", async () => {
+  it("picks up to three SLA checkpoints from 50, 75, 80, 85, 90, 95 and 100, saved in order", async () => {
     renderSection();
     fireEvent.click(screen.getByRole("button", { name: "Add chat space for an ABT" }));
     const dialog = screen.getByRole("dialog");
@@ -495,17 +502,17 @@ describe("ABTCaseAlertSpaces", () => {
     const addButton = within(sla).getByRole("button", { name: "Add the checkpoint to Cases: SLA alerts" });
     expect(within(level).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Level…",
-      ...[10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95].map((l) => `${l}%`),
+      ...[50, 75, 80, 85, 90, 95].map((l) => `${l}%`),
     ]);
     expect(addButton).toBeDisabled();
     // Choosing a level (as arrowing through the list does) adds nothing; Add does.
-    fireEvent.change(level, { target: { value: "45" } });
+    fireEvent.change(level, { target: { value: "85" } });
     fireEvent.change(level, { target: { value: "90" } });
-    expect(sla).not.toHaveTextContent("45%×");
+    expect(sla).not.toHaveTextContent("85%×");
     fireEvent.click(addButton);
-    fireEvent.change(within(sla).getByRole("combobox"), { target: { value: "30" } });
+    fireEvent.change(within(sla).getByRole("combobox"), { target: { value: "80" } });
     fireEvent.click(within(sla).getByRole("button", { name: "Add the checkpoint to Cases: SLA alerts" }));
-    expect(sla).toHaveTextContent("30%×90%×100% (violated)×three max");
+    expect(sla).toHaveTextContent("80%×90%×100% (violated)×three max");
     fireEvent.change(within(dialog).getByPlaceholderText(/v1\/spaces/), { target: { value: WEBHOOK } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to changes" }));
 
@@ -515,21 +522,21 @@ describe("ABTCaseAlertSpaces", () => {
       options: [
         { kind: "case_new", severities: [], slaLevels: [] },
         { kind: "case_wow", severities: [], slaLevels: [] },
-        { kind: "case_sla", severities: [], slaLevels: [30, 90, 100] },
+        { kind: "case_sla", severities: [], slaLevels: [80, 90, 100] },
       ],
       webhookUrl: WEBHOOK,
     });
   });
 
   it("shows a saved space's SLA checkpoints in its line and its dialog", () => {
-    setSpaces([space({ options: [{ kind: "case_sla", severities: [], slaLevels: [25, 90] }] })]);
+    setSpaces([space({ options: [{ kind: "case_sla", severities: [], slaLevels: [75, 90] }] })]);
     renderSection();
     const row = within(screen.getByRole("table")).getAllByRole("row")[1];
-    expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(/^Cases: SLA alerts 25\/90%$/);
+    expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(/^Cases: SLA alerts 75\/90%$/);
     fireEvent.click(screen.getByRole("button", { name: "Edit the Draco space" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("group", { name: "Cases: SLA alerts checkpoints" })).toHaveTextContent(
-      /^Checkpoints25%×90%×Level…/,
+      /^Checkpoints75%×90%×Level…/,
     );
     // Saved as it is: no change.
     fireEvent.click(within(dialog).getByRole("button", { name: "Add to changes" }));
@@ -1213,5 +1220,233 @@ describe("ABTCaseAlertSpaces: No ABT assigned", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove the space for cases with no ABT" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(pending()).toEqual(["ABT space for cases with no ABT removed"]);
+  });
+});
+
+describe("ABTCaseAlertSpaces: notification hours and customer frustration", () => {
+  const IST_DAY = { from: "06:00", until: "21:00", timeZone: "Asia/Colombo" };
+  const openNew = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Add chat space for an ABT" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("combobox", { name: /ABT/ }), { target: { value: "draco" } });
+    fireEvent.change(within(dialog).getByPlaceholderText(/v1\/spaces/), { target: { value: WEBHOOK } });
+    return dialog;
+  };
+  const openEdit = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit the Draco space" }));
+    return screen.getByRole("dialog");
+  };
+  const addToChanges = (dialog: HTMLElement) =>
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add to changes" }));
+
+  it("starts a new space at any time, and switched on offers 06:00 to 21:00 IST", () => {
+    renderSection();
+    const dialog = openNew();
+    const hours = within(dialog).getByRole("switch", { name: "Notify only between" });
+    expect(hours).not.toBeChecked();
+    expect(within(dialog).getByText("Off: the space gets cards at any time.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("From")).not.toBeInTheDocument();
+    fireEvent.click(hours);
+    expect(within(dialog).getByLabelText("From")).toHaveValue("06:00");
+    expect(within(dialog).getByLabelText("Until")).toHaveValue("21:00");
+    const zone = within(dialog).getByRole("combobox", { name: "Time zone" });
+    expect(zone).toHaveValue("Asia/Colombo");
+    expect(within(zone).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "IST (Asia/Colombo)",
+      "PT (America/Los_Angeles)",
+      "ET (America/New_York)",
+      "UTC",
+      "UK (Europe/London)",
+    ]);
+    expect(hours).toHaveAccessibleDescription(
+      "Outside these hours the space gets no cards, and they are not sent later. " +
+        "If until is earlier than from, the hours run past midnight.",
+    );
+  });
+
+  it("adds a space with its hours in the zone chosen, and one at any time with no hours field", async () => {
+    renderSection();
+    let dialog = openNew();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Notify only between" }));
+    fireEvent.change(within(dialog).getByLabelText("From"), { target: { value: "21:00" } });
+    fireEvent.change(within(dialog).getByLabelText("Until"), { target: { value: "06:00" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Time zone" }), {
+      target: { value: "America/Los_Angeles" },
+    });
+    addToChanges(dialog);
+    // The pending row shows the hours before Submit.
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(within(row).getAllByRole("cell")[2]).toHaveTextContent(/^21:00–06:00 PT$/);
+    dialog = openNew();
+    addToChanges(dialog);
+    await submit();
+    expect(create).toHaveBeenNthCalledWith(1, {
+      teamKey: "draco",
+      options: [none("case_new"), none("case_wow")],
+      notifyHours: { from: "21:00", until: "06:00", timeZone: "America/Los_Angeles" },
+      webhookUrl: WEBHOOK,
+    });
+    // Any time is a new space's default: neither notifyHours nor notifyAnyTime.
+    expect(create).toHaveBeenNthCalledWith(2, {
+      teamKey: "draco",
+      options: [none("case_new"), none("case_wow")],
+      webhookUrl: WEBHOOK,
+    });
+  });
+
+  it("sends notifyHours when hours are set on a space that had none", async () => {
+    setSpaces([space({})]);
+    renderSection();
+    const dialog = openEdit();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Notify only between" }));
+    addToChanges(dialog);
+    await submit();
+    expect(update).toHaveBeenCalledWith({ id: "r1", input: { notifyHours: IST_DAY, expectedUpdatedOn: SAVED_ON } });
+  });
+
+  it("sends notifyAnyTime when a space's hours are switched off", async () => {
+    setSpaces([space({ notifyHours: IST_DAY })]);
+    renderSection();
+    const dialog = openEdit();
+    const hours = within(dialog).getByRole("switch", { name: "Notify only between" });
+    expect(hours).toBeChecked();
+    fireEvent.click(hours);
+    addToChanges(dialog);
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(within(row).getAllByRole("cell")[2]).toHaveTextContent(/^Any time$/);
+    await submit();
+    expect(update).toHaveBeenCalledWith({ id: "r1", input: { notifyAnyTime: true, expectedUpdatedOn: SAVED_ON } });
+  });
+
+  it("sends the hours whole when one of them changes", async () => {
+    setSpaces([space({ notifyHours: IST_DAY })]);
+    renderSection();
+    const dialog = openEdit();
+    expect(within(dialog).getByLabelText("From")).toHaveValue("06:00");
+    fireEvent.change(within(dialog).getByLabelText("Until"), { target: { value: "22:30" } });
+    addToChanges(dialog);
+    await submit();
+    expect(update).toHaveBeenCalledWith({
+      id: "r1",
+      input: { notifyHours: { ...IST_DAY, until: "22:30" }, expectedUpdatedOn: SAVED_ON },
+    });
+  });
+
+  it("leaves the hours out of a change that does not touch them", async () => {
+    setSpaces([space({ notifyHours: IST_DAY })]);
+    renderSection();
+    let dialog = openEdit();
+    // Switched off and on again: the same hours, so no change.
+    const hours = within(dialog).getByRole("switch", { name: "Notify only between" });
+    fireEvent.click(hours);
+    fireEvent.click(hours);
+    addToChanges(dialog);
+    expect(pending()).toEqual([]);
+    dialog = openEdit();
+    fireEvent.click(within(dialog).getByLabelText("Cases: WoW"));
+    addToChanges(dialog);
+    await submit();
+    expect(update).toHaveBeenCalledWith({
+      id: "r1",
+      input: { options: [none("case_new")], expectedUpdatedOn: SAVED_ON },
+    });
+  });
+
+  it("refuses hours that start and end at the same time, under the hours, with focus on Until", async () => {
+    renderSection();
+    const dialog = openNew();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Notify only between" }));
+    fireEvent.change(within(dialog).getByLabelText("Until"), { target: { value: "06:00" } });
+    addToChanges(dialog);
+    const until = within(dialog).getByLabelText("Until");
+    const error = within(dialog).getByRole("alert");
+    expect(error).toHaveTextContent(
+      "From and until can't be the same time. To notify at any time, switch the hours off.",
+    );
+    expect(until).toHaveAttribute("aria-invalid", "true");
+    expect(until).toHaveAttribute("aria-errormessage", error.id);
+    // The error sits right under the hours, before the webhook URL.
+    expect(error.closest(".abt-hours")).not.toBeNull();
+    await waitFor(() => expect(until).toHaveFocus());
+    expect(pending()).toEqual([]);
+  });
+
+  it("keeps a zone it does not offer, as saved", () => {
+    setSpaces([space({ notifyHours: { ...IST_DAY, timeZone: "Asia/Kolkata" } })]);
+    renderSection();
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(within(row).getAllByRole("cell")[2]).toHaveTextContent(/^06:00–21:00 Asia\/Kolkata$/);
+    const dialog = openEdit();
+    expect(within(dialog).getByRole("combobox", { name: "Time zone" })).toHaveValue("Asia/Kolkata");
+    addToChanges(dialog);
+    expect(pending()).toEqual([]);
+  });
+
+  it("adds Customer frustration with no severities or checkpoints, and lists it as its own group", async () => {
+    renderSection();
+    const dialog = openNew();
+    fireEvent.click(within(dialog).getByRole("switch", { name: "Customer frustration: Cases and security reports" }));
+    addToChanges(dialog);
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(/^Cases: New, WoWCustomer frustration$/);
+    await submit();
+    expect(create).toHaveBeenCalledWith({
+      teamKey: "draco",
+      options: [none("case_new"), none("case_wow"), none("frustration")],
+      webhookUrl: WEBHOOK,
+    });
+  });
+
+  it("shows each space's hours, also to a Team lead viewing another ABT's", () => {
+    setDracoLeadSpaces([
+      space({ id: "all", team: null, notifyHours: { from: "21:00", until: "06:00", timeZone: "Asia/Colombo" } }),
+      space({ notifyHours: IST_DAY }),
+      space({ id: "vega", team: { key: "vega", name: "Vega" } }),
+    ]);
+    renderStandalone();
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(within(rows[0]).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "ABT",
+      "Alerts",
+      "Hours",
+      "Google Chat space",
+      "",
+    ]);
+    expect(rows.slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent).slice(0, 3))).toEqual([
+      ["All ABT teams", "Cases: New, WoW", "21:00–06:00 IST"],
+      ["Draco", "Cases: New, WoW", "06:00–21:00 IST"],
+      ["Vega", "Cases: New, WoW", "Any time"],
+    ]);
+    expect(within(rows[3]).getByText("View only")).toBeInTheDocument();
+  });
+
+  it("warns above the list when an ABT's spaces leave hours with no one on duty", () => {
+    const frustration = [none("frustration")];
+    setSpaces([space({ options: frustration, notifyHours: IST_DAY })]);
+    const { rerender } = renderSection();
+    const warning = screen.getByRole("region", { name: "Hours with no space on duty" });
+    expect(warning).toHaveTextContent("Draco: Customer frustration has no space on duty 21:00–06:00 IST.");
+    // Above the list.
+    expect(warning.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // An every-ABT space on duty the other hours covers Draco too.
+    setSpaces([
+      space({ options: frustration, notifyHours: IST_DAY }),
+      space({ id: "all", team: null, options: frustration, notifyHours: { ...IST_DAY, from: "21:00", until: "06:00" } }),
+    ]);
+    rerender(
+      <CaseAlertDraftsProvider>
+        <ABTCaseAlertSpaces onSaved={onSaved} />
+        <Pending />
+      </CaseAlertDraftsProvider>,
+    );
+    expect(screen.getByRole("region", { name: "Hours with no space on duty" })).toHaveTextContent(
+      /^Some alerts have hours with no space on duty, so their cards are not sent then:All ABT teams: Customer frustration has no space on duty 06:00–21:00 IST\.$/,
+    );
+  });
+
+  it("shows no warning when every space is on duty at any time", () => {
+    setSpaces([space({}), space({ id: "all", team: null })]);
+    renderSection();
+    expect(screen.queryByRole("region", { name: "Hours with no space on duty" })).not.toBeInTheDocument();
   });
 });

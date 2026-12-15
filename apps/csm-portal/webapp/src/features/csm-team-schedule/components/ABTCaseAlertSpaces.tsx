@@ -16,11 +16,12 @@
  * under the License.
  */
 
-import { useEffect, useId, useRef, useState, type FormEvent, type JSX, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type JSX, type RefObject } from "react";
 import RequiredMark from "@components/RequiredMark";
 import { useABTAlertRules, useTestABTAlertRule, type ABTAlertRuleInput } from "../api/useABTAlertRules";
 import type {
   ABTAlertKind,
+  ABTAlertNotifyHours,
   ABTAlertOption,
   ABTAlertRule,
   ABTAlertSeverity,
@@ -30,6 +31,7 @@ import type {
 import {
   ALL_ABT_TEAMS,
   CASE_KINDS,
+  DEFAULT_NOTIFY_HOURS,
   DEFAULT_SLA_LEVELS,
   MAX_SLA_LEVELS,
   MAX_SLA_LEVELS_WORD,
@@ -38,9 +40,14 @@ import {
   SEVERITIES,
   SEVERITY_NAMES,
   SLA_LEVEL_CHOICES,
+  TIME_ZONES,
+  coverageGaps,
+  coverageText,
+  hoursText,
   isSLAKind,
   isSLALevel,
   optionGroups,
+  sameHours,
   spaceFor,
   spaceRank,
   spaceTeamName,
@@ -77,6 +84,8 @@ interface Row {
   /** The space of cases with no ABT (team null). */
   noAbt: boolean;
   options: ABTAlertOption[];
+  /** When it gets cards; null is any time. */
+  notifyHours: ABTAlertNotifyHours | null;
   saved?: ABTAlertRule;
   draft?: SpaceDraft;
   removing?: DraftChange;
@@ -163,6 +172,8 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
       team: noAbt ? null : teamOf(teamKey, rule.team),
       noAbt,
       options: draft?.input.options ?? rule.options,
+      // A pending change holds hours only when they changed.
+      notifyHours: draft?.input.notifyHours ?? (draft?.input.notifyAnyTime ? null : (rule.notifyHours ?? null)),
       saved: rule,
       draft,
       removing,
@@ -180,6 +191,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
       team: c.shown ? c.shown.team : c.input.noAbt ? null : teamOf(c.input.teamKey ?? ""),
       noAbt: c.shown ? !!c.shown.noAbt : !!c.input.noAbt,
       options: c.shown?.options ?? c.input.options ?? [],
+      notifyHours: c.shown ? (c.shown.notifyHours ?? null) : (c.input.notifyHours ?? null),
       draft: c,
       orphan: true,
     });
@@ -191,6 +203,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
       team: c.input.noAbt ? null : teamOf(c.input.teamKey ?? ""),
       noAbt: !!c.input.noAbt,
       options: c.input.options ?? [],
+      notifyHours: c.input.notifyHours ?? null,
       draft: c,
     });
   }
@@ -278,6 +291,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
             No spaces yet. Add one to post an ABT&apos;s cases to a Google Chat space.
           </p>
         ) : null}
+        {data ? <CoverageWarning rows={rows} /> : null}
         {data && rows.length > 0 ? (
           <div className="abt-tbl-wrap">
             <table className="ra-tbl abt-rules" aria-label="ABT case alert spaces">
@@ -285,6 +299,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
                 <tr>
                   <th>ABT</th>
                   <th>Alerts</th>
+                  <th>Hours</th>
                   <th>Google Chat space</th>
                   <th aria-label="Actions" />
                 </tr>
@@ -298,6 +313,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
                         <span key={g}>{g}</span>
                       ))}
                     </td>
+                    <td className="abt-when">{hoursText(row.notifyHours)}</td>
                     <td className="abt-space">
                       {row.saved?.hasWebhook ? <code className="cas-hint">{row.saved.webhookHint}</code> : null}
                       {row.saved?.lastTestStatus ? (
@@ -448,7 +464,10 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
               // field left alone. Saving the dialog as the space already is adds
               // no change (and drops a pending one), so it never stamps who
               // changed it.
-              const change = row?.saved ? changedFields(input, row.saved) : input;
+              // A new space has no hours to clear: any time is its default.
+              const createInput = { ...input };
+              delete createInput.notifyAnyTime;
+              const change = row?.saved ? changedFields(input, row.saved) : createInput;
               // A restarted edit (row.draft cleared) still replaces, or drops,
               // the change it was restarted from.
               const pending = row?.saved
@@ -479,7 +498,7 @@ export default function ABTCaseAlertSpaces({ onSaved: announce, standalone = fal
                 input: change,
                 ruleId: row?.saved?.id,
                 draftKey,
-                shown: { team, noAbt, options: input.options ?? [] },
+                shown: { team, noAbt, options: input.options ?? [], notifyHours: input.notifyHours ?? null },
               });
               setNotice(null);
               setError(null);
@@ -573,8 +592,9 @@ function StandaloneSubmit({
 
 /** The fields of input that differ from saved: the scope (noAbt, or a teamKey,
  *  "" for every ABT; never both), the alerts with their picks (sent whole, as
- *  they replace the saved ones), and a new webhook URL. Empty when input leaves
- *  saved as it is. */
+ *  they replace the saved ones), the hours (notifyHours when they changed, or
+ *  notifyAnyTime when saved hours were switched off), and a new webhook URL.
+ *  Empty when input leaves saved as it is. */
 function changedFields(input: ABTAlertRuleInput, saved: ABTAlertRule): ABTAlertRuleInput {
   const change: ABTAlertRuleInput = {};
   if (input.noAbt) {
@@ -584,6 +604,8 @@ function changedFields(input: ABTAlertRuleInput, saved: ABTAlertRule): ABTAlertR
     change.teamKey = input.teamKey;
   }
   if (input.options && !sameOptions(input.options, saved.options)) change.options = input.options;
+  if (input.notifyHours && !sameHours(input.notifyHours, saved.notifyHours)) change.notifyHours = input.notifyHours;
+  if (input.notifyAnyTime && saved.notifyHours) change.notifyAnyTime = true;
   if (input.webhookUrl) change.webhookUrl = input.webhookUrl;
   return change;
 }
@@ -618,6 +640,7 @@ function asSaved(
     team: noAbt ? null : teamOf(saved.team?.key ?? "", saved.team),
     noAbt,
     options: saved.options,
+    notifyHours: saved.notifyHours ?? null,
     draft: undefined,
     stale: false,
     restarted: true,
@@ -629,6 +652,34 @@ function asSaved(
 function nextNewKey(changes: DraftChange[]): string {
   const used = changes.map((c) => (c.kind === "abtSpace" ? /^new-(\d+)$/.exec(c.draftKey)?.[1] : undefined));
   return `new-${Math.max(0, ...used.map(Number).filter(Number.isFinite)) + 1}`;
+}
+
+/** Above the list: each alert an ABT (or every ABT, or no ABT) has spaces for
+ *  whose hours, together, leave part of today in IST with no space on duty.
+ *  Shown as the spaces will be after Submit; a space being removed is left out. */
+function CoverageWarning({ rows }: { rows: Row[] }): JSX.Element | null {
+  const spaces = rows
+    .filter((r) => !r.removing)
+    .map((r) => ({ team: r.team, noAbt: r.noAbt, options: r.options, notifyHours: r.notifyHours }));
+  // Today is the day the section opened. Worked out again only when a space's
+  // scope, alerts or hours change: it reads each zone's clock minute by minute.
+  const [now] = useState(() => new Date());
+  const key = JSON.stringify(spaces);
+  const lines = useMemo(
+    () => coverageGaps(JSON.parse(key) as typeof spaces, now).map(coverageText),
+    [key, now],
+  );
+  if (lines.length === 0) return null;
+  return (
+    <div className="abt-coverage" role="region" aria-label="Hours with no space on duty">
+      <p>Some alerts have hours with no space on duty, so their cards are not sent then:</p>
+      <ul>
+        {lines.map((l) => (
+          <li key={l}>{l}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** A notice or error, shown until dismissed or replaced. */
@@ -682,6 +733,8 @@ const GROUPS: MatrixGroup[] = [
   { title: "Cases", kinds: CASE_KINDS },
   { title: "Security reports", kinds: SECURITY_REPORT_KINDS },
   { title: "Escalations", kinds: [{ kind: "escalation", label: "Every escalation" }] },
+  // Frustration detection reads comments on cases and security reports alike.
+  { title: "Customer frustration", kinds: [{ kind: "frustration", label: "Cases and security reports" }] },
 ];
 
 const ALL_KINDS: ABTAlertKind[] = GROUPS.flatMap((g) => g.kinds.map((k) => k.kind));
@@ -734,32 +787,36 @@ function SpaceDialog({
   if (teamKey !== chosenKey) setTeamKey(teamKey);
   const [state, setState] = useState(() => initialState(row?.options));
   const [url, setUrl] = useState(row?.draft?.input.webhookUrl ?? "");
+  // Off is any time. Switched on, a space with no hours starts on the LK
+  // ABTs' working day; switching off and on again keeps what was entered.
+  const [hoursOn, setHoursOn] = useState(!!row?.notifyHours);
+  const [hours, setHours] = useState<ABTAlertNotifyHours>(row?.notifyHours ?? DEFAULT_NOTIFY_HOURS);
   const [error, setError] = useState<string | null>(null);
   // The field an error is about: it is marked invalid and takes focus.
-  const [badField, setBadField] = useState<"team" | "url" | ABTAlertKind | null>(null);
+  const [badField, setBadField] = useState<Field | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const savedURL = !!row?.saved?.hasWebhook;
   const errorId = `${ids}-error`;
 
-  const fail = (message: string, field: "team" | "url" | ABTAlertKind | null) => {
+  const fail = (message: string, field: Field | null) => {
     setError(message);
     setBadField(field);
-    const selector =
-      field === "team"
-        ? "[data-field=team]"
-        : field === "url"
-          ? "[data-field=url]"
-          : field
-            ? `[data-kind="${field}"]`
-            : null;
+    const selector = !field ? null : (FIELDS as readonly string[]).includes(field) ? `[data-field=${field}]` : `[data-kind="${field}"]`;
     if (selector) requestAnimationFrame(() => form.current?.querySelector<HTMLElement>(selector)?.focus());
   };
-  const invalid = (field: "team" | "url" | ABTAlertKind) =>
+  const invalid = (field: Field) =>
     badField === field ? { "aria-invalid": true as const, "aria-errormessage": errorId } : {};
   // The error sits under the field it is about: the ABT picker, the alerts
-  // grid or the webhook URL.
-  const errorPlace = badField === "team" || badField === "url" ? badField : badField ? "alerts" : "end";
-  const errorAt = (place: "team" | "alerts" | "url" | "end") =>
+  // grid, the hours or the webhook URL.
+  const errorPlace =
+    badField === "team" || badField === "url"
+      ? badField
+      : badField === "from" || badField === "until"
+        ? "hours"
+        : badField
+          ? "alerts"
+          : "end";
+  const errorAt = (place: "team" | "alerts" | "hours" | "url" | "end") =>
     error && errorPlace === place ? (
       <p className="cp-err" role="alert" id={errorId}>
         {error}
@@ -786,7 +843,8 @@ function SpaceDialog({
       if (takesSeverities(kind) && p.severities.length === 0) {
         return fail(`Pick a severity for ${name}, or switch it off.`, kind);
       }
-      if (isSLAKind(kind) && p.slaLevels.length === 0) {
+      // A level no longer offered is dropped, so it counts as none.
+      if (isSLAKind(kind) && !p.slaLevels.some(isSLALevel)) {
         return fail(`Pick an SLA checkpoint for ${name}, or switch it off.`, kind);
       }
       options.push({
@@ -804,6 +862,13 @@ function SpaceDialog({
       });
     }
     if (options.length === 0) return fail("Switch on at least one alert.", "case_new");
+    if (hoursOn) {
+      if (!hours.from) return fail("Enter the time to notify from.", "from");
+      if (!hours.until) return fail("Enter the time to notify until.", "until");
+      if (hours.from === hours.until) {
+        return fail("From and until can't be the same time. To notify at any time, switch the hours off.", "until");
+      }
+    }
     if (!savedURL && !value) return fail("Paste the space's Google Chat webhook URL.", "url");
     if (value && !value.startsWith(WEBHOOK_PREFIX)) {
       return fail(
@@ -813,7 +878,10 @@ function SpaceDialog({
     }
     // No ABT goes as noAbt alone, never with a teamKey.
     const scope: ABTAlertRuleInput = teamKey === NO_ABT_VALUE ? { noAbt: true } : { teamKey };
-    onDone({ ...scope, options, ...(value ? { webhookUrl: value } : {}) });
+    // Off is sent as notifyAnyTime; a create drops it, and a change sends
+    // either only when the hours changed (changedFields).
+    const when: ABTAlertRuleInput = hoursOn ? { notifyHours: hours } : { notifyAnyTime: true };
+    onDone({ ...scope, options, ...when, ...(value ? { webhookUrl: value } : {}) });
     onClose();
   };
 
@@ -899,6 +967,75 @@ function SpaceDialog({
           </table>
         </div>
         {errorAt("alerts")}
+        <div className="abt-hours" role="group" aria-labelledby={`${ids}-hours-label`}>
+          <label className="abt-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              data-field="hours"
+              checked={hoursOn}
+              aria-describedby={`${ids}-hours-help`}
+              onChange={() => {
+                setHoursOn((on) => !on);
+                if (badField === "from" || badField === "until") {
+                  setError(null);
+                  setBadField(null);
+                }
+              }}
+            />
+            <span id={`${ids}-hours-label`}>Notify only between</span>
+          </label>
+          {hoursOn ? (
+            <div className="abt-hours-row">
+              <label>
+                <span>From</span>
+                <input
+                  type="time"
+                  data-field="from"
+                  {...invalid("from")}
+                  value={hours.from}
+                  onChange={(e) => setHours({ ...hours, from: e.target.value })}
+                />
+              </label>
+              <label>
+                <span>Until</span>
+                <input
+                  type="time"
+                  data-field="until"
+                  {...invalid("until")}
+                  value={hours.until}
+                  onChange={(e) => setHours({ ...hours, until: e.target.value })}
+                />
+              </label>
+              <label>
+                <span>Time zone</span>
+                <span className="abt-select">
+                  <select
+                    data-field="zone"
+                    value={hours.timeZone}
+                    onChange={(e) => setHours({ ...hours, timeZone: e.target.value })}
+                  >
+                    {TIME_ZONES.map((z) => (
+                      <option key={z.zone} value={z.zone}>
+                        {z.label}
+                      </option>
+                    ))}
+                    {/* A zone saved by another client stays as it is. */}
+                    {TIME_ZONES.some((z) => z.zone === hours.timeZone) ? null : (
+                      <option value={hours.timeZone}>{hours.timeZone}</option>
+                    )}
+                  </select>
+                </span>
+              </label>
+            </div>
+          ) : null}
+          <p className="cp-help" id={`${ids}-hours-help`}>
+            {hoursOn
+              ? "Outside these hours the space gets no cards, and they are not sent later. If until is earlier than from, the hours run past midnight."
+              : "Off: the space gets cards at any time."}
+          </p>
+          {errorAt("hours")}
+        </div>
         <div className="abt-field">
           <label>
             <span>
@@ -938,11 +1075,17 @@ function SpaceDialog({
   );
 }
 
-/** How an alert is named in a message: "Cases: SLA alerts". */
+/** The dialog's fields an error can be about, besides an alert's switch. */
+const FIELDS = ["team", "from", "until", "url"] as const;
+type Field = (typeof FIELDS)[number] | ABTAlertKind;
+
+/** How an alert is named in a message: "Cases: SLA alerts", or a
+ *  one-alert group's title alone ("Escalations"). */
 function optionName(kind: ABTAlertKind): string {
   const g = GROUPS.find((x) => x.kinds.some((k) => k.kind === kind));
   const k = g?.kinds.find((x) => x.kind === kind);
-  return g && k && g.title !== "Escalations" ? `${g.title}: ${k.label}` : "Escalations";
+  if (!g || !k) return kind;
+  return g.kinds.length > 1 ? `${g.title}: ${k.label}` : g.title;
 }
 
 /** One alert: a switch, then a cell per severity. A cell that does not apply

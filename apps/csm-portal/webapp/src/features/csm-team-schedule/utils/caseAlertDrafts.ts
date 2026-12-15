@@ -18,7 +18,7 @@
 
 import { createContext, useContext } from "react";
 import type { ABTAlertRuleInput } from "../api/useABTAlertRules";
-import type { ABTAlertOption, ABTAlertTeam } from "../types";
+import type { ABTAlertNotifyHours, ABTAlertOption, ABTAlertTeam } from "../types";
 import type { SaveRoomInput, SaveRouteInput, SaveValuesInput } from "../api/useCaseAlertSettings";
 
 /** The two families of the Alert Settings tab: CRE, and SRE (SaaS, IaaS and
@@ -62,6 +62,8 @@ export interface ABTSpaceShown {
   /** The space of cases with no ABT (team null). */
   noAbt?: boolean;
   options: ABTAlertOption[];
+  /** Its hours as left in the dialog; null is any time. */
+  notifyHours?: ABTAlertNotifyHours | null;
 }
 
 export type NewChange = DraftChange extends infer C ? (C extends DraftChange ? Omit<C, "id"> : never) : never;

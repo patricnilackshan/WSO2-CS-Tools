@@ -876,11 +876,13 @@ export type ABTAlertKind =
   | "security_report_new"
   | "security_report_wow"
   | "security_report_sla"
-  | "escalation";
+  | "escalation"
+  /** A customer comment the alert service flags as frustrated. */
+  | "frustration";
 
 export type ABTAlertSeverity = "S0" | "S1" | "S2" | "S3" | "S4";
 
-/** Percent of an SLA clock, a multiple of 5 from 10 to 100 (SLA_LEVEL_CHOICES). */
+/** Percent of an SLA clock: 50, 75, 80, 85, 90, 95 or 100 (SLA_LEVEL_CHOICES). */
 export type ABTAlertSLALevel = number;
 
 export interface ABTAlertTeam {
@@ -896,6 +898,15 @@ export interface ABTAlertOption {
   slaLevels: ABTAlertSLALevel[];
 }
 
+/** When a space gets cards: from and until are "HH:MM" (24-hour) in timeZone,
+ *  an IANA name. From is included, until is not; until before from wraps past
+ *  midnight. A card due outside them is not sent to the space (not held). */
+export interface ABTAlertNotifyHours {
+  from: string;
+  until: string;
+  timeZone: string;
+}
+
 /** A Google Chat space that gets one ABT's cases, every ABT's, or those of
  *  cases with no ABT. The webhook URL is write-only; only its hint comes back. */
 export interface ABTAlertRule {
@@ -906,6 +917,8 @@ export interface ABTAlertRule {
    *  then null. Absent from an older entity-service. */
   noAbt?: boolean;
   options: ABTAlertOption[];
+  /** When it gets cards; absent or null is any time. */
+  notifyHours?: ABTAlertNotifyHours | null;
   hasWebhook: boolean;
   webhookHint?: string;
   webhookSetAt?: string;
