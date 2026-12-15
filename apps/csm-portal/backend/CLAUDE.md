@@ -173,6 +173,11 @@ backend's own reason, as entity-service refuses it; a create needs `teamKey` or 
 A change's optional `expectedUpdatedOn` (the `updatedOn` the editor opened) is checked only for RFC 3339
 and forwarded as the string sent, so no precision is lost; entity-service gives 409 when the space was
 saved since. A create drops it whatever its value (`abtAlertRuleCreateBody`), so a garbled one is not a 400.
+`notifyHours` (`{from, until, timeZone}`) is checked for shape only: "HH:MM" from 00:00 to 23:59, from and until
+different, and a zone of 1 to 64 IANA-name characters (entity-service checks it loads). `notifyAnyTime` true clears
+the hours on a change; false is dropped, a create drops it whatever its value, and true with `notifyHours` is a 400
+with this backend's reason. Option kinds (`frustration` included) and SLA levels (50, 75, 80, 85, 90, 95, 100)
+are bounded only, so entity-service's reason reaches the person.
 The webhook URL is never logged or returned (only a hint). csm-notification-service's runtime
 read, which carries the URLs, is not proxied.
 

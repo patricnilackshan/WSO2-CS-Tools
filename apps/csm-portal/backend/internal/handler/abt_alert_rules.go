@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -79,17 +80,42 @@ type abtAlertOption struct {
 	SLALevels  []int    `json:"slaLevels"`
 }
 
+// abtNotifyHours is when a space gets cards: from and until are "HH:MM"
+// (24-hour) in timeZone, an IANA name; until before from wraps past midnight.
+type abtNotifyHours struct {
+	From     string `json:"from"`
+	Until    string `json:"until"`
+	TimeZone string `json:"timeZone"`
+}
+
+var (
+	abtClockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+	// abtTimeZoneRe bounds an IANA name ("Asia/Colombo", "Etc/GMT+5",
+	// "America/Port-au-Prince"); entity-service checks it loads.
+	abtTimeZoneRe = regexp.MustCompile(`^[A-Za-z0-9_+\-/]{1,64}$`)
+)
+
+// valid checks only h's shape; entity-service checks the zone loads.
+func (h abtNotifyHours) valid() bool {
+	return abtClockRe.MatchString(h.From) && abtClockRe.MatchString(h.Until) && h.From != h.Until &&
+		abtTimeZoneRe.MatchString(h.TimeZone)
+}
+
 // abtAlertRuleBody is the fields a create or change may carry, re-encoded as
 // the forwarded body. Pointers keep an absent field absent on a change.
 // TeamKey "" is every ABT; NoABT true is the cases with no ABT.
 // ExpectedUpdatedOn (a change only) is the space's updatedOn as the editor
 // opened it; entity-service refuses the change (409) when the space was saved
 // since. It is forwarded as sent, so its precision is kept.
+// NotifyHours sets the space's hours; NotifyAnyTime true (a change only)
+// clears them; neither keeps them.
 type abtAlertRuleBody struct {
 	TeamKey           *string           `json:"teamKey,omitempty"`
 	NoABT             *bool             `json:"noAbt,omitempty"`
 	Options           *[]abtAlertOption `json:"options,omitempty"`
 	WebhookURL        *string           `json:"webhookUrl,omitempty"`
+	NotifyHours       *abtNotifyHours   `json:"notifyHours,omitempty"`
+	NotifyAnyTime     *bool             `json:"notifyAnyTime,omitempty"`
 	ExpectedUpdatedOn *string           `json:"expectedUpdatedOn,omitempty"`
 }
 
@@ -125,6 +151,24 @@ func (b abtAlertRuleBody) valid() bool {
 	return b.WebhookURL == nil || len(*b.WebhookURL) <= maxCaseAlertWebhookLen
 }
 
+// Reasons for a body whose notification hours are refused here.
+const (
+	errABTNotifyHours = "Notification hours need from and until as HH:MM (00:00 to 23:59), not the same time, " +
+		"and a time zone name such as Asia/Colombo."
+	errABTNotifyBoth = "Send notifyHours to set a space's hours or notifyAnyTime true to clear them, not both."
+)
+
+// hoursProblem reports what is wrong with b's notification hours, if anything.
+func (b abtAlertRuleBody) hoursProblem() string {
+	switch {
+	case b.NotifyHours != nil && !b.NotifyHours.valid():
+		return errABTNotifyHours
+	case b.NotifyHours != nil && b.NotifyAnyTime != nil && *b.NotifyAnyTime:
+		return errABTNotifyBoth
+	}
+	return ""
+}
+
 // errABTScopeConflict refuses a body that is both no ABT and one ABT's.
 const errABTScopeConflict = "A space is for one ABT, every ABT, or no ABT: send noAbt true without a teamKey."
 
@@ -140,12 +184,14 @@ func (b abtAlertRuleBody) scopeConflict() string {
 	return ""
 }
 
-// abtAlertRuleCreateBody is a create's body: its ExpectedUpdatedOn (the
-// shallower field wins in encoding/json) takes any value and is dropped, since
-// a new space has no earlier version, so even a garbled one is not a 400.
+// abtAlertRuleCreateBody is a create's body: its ExpectedUpdatedOn and
+// NotifyAnyTime (the shallower field wins in encoding/json) take any value and
+// are dropped, since a new space has no earlier version and no hours to clear,
+// so even a garbled one is not a 400.
 type abtAlertRuleCreateBody struct {
 	abtAlertRuleBody
 	ExpectedUpdatedOn json.RawMessage `json:"expectedUpdatedOn,omitempty"`
+	NotifyAnyTime     json.RawMessage `json:"notifyAnyTime,omitempty"`
 }
 
 // readABTAlertRuleBody reads a create's (create true) or a change's body.
@@ -162,9 +208,19 @@ func readABTAlertRuleBody(w http.ResponseWriter, r *http.Request, create bool) (
 		b = cb.abtAlertRuleBody
 	} else {
 		err = json.Unmarshal(body, &b)
+		// notifyAnyTime false says nothing: the hours are kept.
+		if b.NotifyAnyTime != nil && !*b.NotifyAnyTime {
+			b.NotifyAnyTime = nil
+		}
+	}
+	if err == nil {
+		if msg := b.hoursProblem(); msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return abtAlertRuleBody{}, "", false
+		}
 	}
 	if err != nil || !b.valid() {
-		writeError(w, http.StatusBadRequest, "Send only a space's ABT, alerts, and webhook URL, within their limits "+
+		writeError(w, http.StatusBadRequest, "Send only a space's ABT, alerts, hours, and webhook URL, within their limits "+
 			"(up to eight alerts, five severities, and three SLA checkpoints each), and expectedUpdatedOn as an RFC 3339 time.")
 		return abtAlertRuleBody{}, "", false
 	}

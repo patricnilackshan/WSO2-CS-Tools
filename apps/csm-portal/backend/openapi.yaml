@@ -20859,7 +20859,7 @@ paths:
     post:
       summary: Add an ABT case alert space.
       operationId: createTeamScheduleABTAlertRule
-      description: "options (at least one) and webhookUrl are required, and a scope: teamKey (empty for every ABT) or noAbt true (cases with no ABT). noAbt true with a non-empty teamKey is refused with 400."
+      description: "options (at least one) and webhookUrl are required, and a scope: teamKey (empty for every ABT) or noAbt true (cases with no ABT). noAbt true with a non-empty teamKey is refused with 400. Optional notifyHours limits when the space gets cards (absent is any time)."
       requestBody:
         required: true
         content:
@@ -20922,7 +20922,7 @@ paths:
     patch:
       summary: Change an ABT case alert space.
       operationId: updateTeamScheduleABTAlertRule
-      description: "Absent fields keep their value; an absent or empty webhookUrl keeps the saved URL. noAbt true moves the space to no ABT; a teamKey moves it to that scope. noAbt true with a non-empty teamKey, or noAbt false with no teamKey, is refused with 400. With expectedUpdatedOn (the space's updatedOn as the editor opened it), a space saved by anyone since is refused with 409 and nothing is written; without it the change is merged into the space as it is."
+      description: "Absent fields keep their value; an absent or empty webhookUrl keeps the saved URL. noAbt true moves the space to no ABT; a teamKey moves it to that scope. noAbt true with a non-empty teamKey, or noAbt false with no teamKey, is refused with 400. notifyHours sets the space's hours, notifyAnyTime true clears them, neither keeps them, and both is a 400. With expectedUpdatedOn (the space's updatedOn as the editor opened it), a space saved by anyone since is refused with 409 and nothing is written; without it the change is merged into the space as it is."
       parameters:
         - name: ruleId
           in: path
@@ -27935,14 +27935,17 @@ components:
       type: object
       required: [kind, severities, slaLevels]
       description: >-
-        One alert a space takes, as saved. severities apply to case_* kinds
-        only (empty is every severity); slaLevels to *_sla kinds only, one to
-        three of them, ascending.
+        One alert a space takes, as saved. severities apply to case_new,
+        case_wow, case_severity_changed and case_sla only (empty is every
+        severity); slaLevels to *_sla kinds only, one to three of them,
+        ascending. frustration is a customer comment flagged as
+        frustrated, sent to the space as well as the existing frustration
+        routing.
       properties:
         kind:
           type: string
           enum: [case_new, case_wow, case_severity_changed, case_sla,
-            security_report_new, security_report_wow, security_report_sla, escalation]
+            security_report_new, security_report_wow, security_report_sla, escalation, frustration]
         severities:
           type: array
           maxItems: 5
@@ -27951,13 +27954,14 @@ components:
           type: array
           maxItems: 3
           description: "SLA checkpoints in percent of the clock, ascending."
-          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+          items: { type: integer, enum: [50, 75, 80, 85, 90, 95, 100] }
     ABTAlertOptionInput:
       type: object
       required: [kind]
       description: >-
         An ABTAlertOption in a request; an absent list is empty. severities
-        apply to case_* kinds only (none means every severity); slaLevels to
+        apply to case_new, case_wow, case_severity_changed and case_sla only
+        (none means every severity); slaLevels to
         *_sla kinds, which need one to three. For any other kind slaLevels is
         optional and empty. Duplicates in either list are dropped (severities
         saved S0 to S4, slaLevels ascending).
@@ -27968,7 +27972,7 @@ components:
             slaLevels: { maxItems: 0 }
         - properties:
             kind:
-              enum: [security_report_new, security_report_wow, escalation]
+              enum: [security_report_new, security_report_wow, escalation, frustration]
             severities: { maxItems: 0 }
             slaLevels: { maxItems: 0 }
         - required: [slaLevels]
@@ -27986,7 +27990,7 @@ components:
         kind:
           type: string
           enum: [case_new, case_wow, case_severity_changed, case_sla,
-            security_report_new, security_report_wow, security_report_sla, escalation]
+            security_report_new, security_report_wow, security_report_sla, escalation, frustration]
         severities:
           type: array
           maxItems: 5
@@ -27995,7 +27999,7 @@ components:
           type: array
           maxItems: 3
           description: "SLA checkpoints in percent of the clock, ascending."
-          items: { type: integer, minimum: 10, maximum: 100, multipleOf: 5 }
+          items: { type: integer, enum: [50, 75, 80, 85, 90, 95, 100] }
     ABTAlertRuleSaveRequest:
       type: object
       description: "The fields a create or change may carry; any other field is dropped before the body is forwarded."
@@ -28007,6 +28011,11 @@ components:
           maxItems: 8
           items: { $ref: '#/components/schemas/ABTAlertOptionInput' }
         webhookUrl: { type: string, maxLength: 2048, writeOnly: true, description: "Write-only; never returned." }
+        notifyHours:
+          $ref: '#/components/schemas/ABTAlertNotifyHours'
+        notifyAnyTime:
+          type: boolean
+          description: "PATCH only (dropped on create, whatever its value). True clears the space's hours so it gets cards at any time; false or absent keeps them. Sending it true with notifyHours is a 400."
         expectedUpdatedOn:
           type: string
           format: date-time
@@ -28037,6 +28046,22 @@ components:
         updatedBy: { type: string }
         updatedOn: { type: string, format: date-time }
         canEdit: { type: boolean, description: "Whether the caller may change, remove or test the space. Always true today." }
+        notifyHours:
+          allOf:
+            - $ref: '#/components/schemas/ABTAlertNotifyHours'
+          nullable: true
+          description: "When the space gets cards; absent or null is any time."
+    ABTAlertNotifyHours:
+      type: object
+      required: [from, until, timeZone]
+      description: >-
+        When a space gets cards. A card due outside these hours is not sent to
+        the space (not held). until before from wraps past midnight. On a
+        request, from and until must differ.
+      properties:
+        from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "06:00", description: "24-hour HH:MM." }
+        until: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', example: "21:00", description: "24-hour HH:MM." }
+        timeZone: { type: string, maxLength: 64, example: Asia/Colombo, description: "An IANA time zone name." }
     ABTAlertRulesResponse:
       type: object
       required: [canView, rules, abtTeams, canManageEveryAbt]

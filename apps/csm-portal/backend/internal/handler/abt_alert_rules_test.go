@@ -105,10 +105,53 @@ func TestABTAlertRules_ForwardsKnownFieldsOnly(t *testing.T) {
 		{"change with three SLA levels of the person's choice",
 			func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
 			caseAlertRequest(http.MethodPatch, "/x",
-				`{"options":[{"kind":"case_sla","slaLevels":[25,90,100]}]}`, "ruleId", abtRuleID),
+				`{"options":[{"kind":"case_sla","slaLevels":[75,90,100]}]}`, "ruleId", abtRuleID),
 			http.StatusOK, "update", abtRuleID, map[string]any{"options": []any{map[string]any{
 				"kind": "case_sla", "severities": nil,
-				"slaLevels": []any{float64(25), float64(90), float64(100)}}}}},
+				"slaLevels": []any{float64(75), float64(90), float64(100)}}}}},
+		// entity-service decides which levels are allowed; this only bounds the count.
+		{"change passes SLA levels for entity-service to check",
+			func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"options":[{"kind":"case_sla","slaLevels":[25]}]}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{"options": []any{map[string]any{
+				"kind": "case_sla", "severities": nil, "slaLevels": []any{float64(25)}}}}},
+		{"create a frustration alert with hours", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.CreateABTAlertRule },
+			caseAlertRequest(http.MethodPost, "/x", `{"teamKey":"draco","options":[{"kind":"frustration"}],`+
+				`"webhookUrl":"`+abtTestWebhook+`","notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo","x":1}}`),
+			http.StatusCreated, "create", "", map[string]any{
+				"teamKey":     "draco",
+				"options":     []any{map[string]any{"kind": "frustration", "severities": nil, "slaLevels": nil}},
+				"webhookUrl":  abtTestWebhook,
+				"notifyHours": map[string]any{"from": "06:00", "until": "21:00", "timeZone": "Asia/Colombo"},
+			}},
+		{"create drops notifyAnyTime", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.CreateABTAlertRule },
+			caseAlertRequest(http.MethodPost, "/x", `{"teamKey":"draco","options":[{"kind":"case_new"}],`+
+				`"webhookUrl":"`+abtTestWebhook+`","notifyAnyTime":"yes"}`),
+			http.StatusCreated, "create", "", map[string]any{
+				"teamKey":    "draco",
+				"options":    []any{map[string]any{"kind": "case_new", "severities": nil, "slaLevels": nil}},
+				"webhookUrl": abtTestWebhook,
+			}},
+		{"change sets hours that wrap past midnight", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"21:00","until":"06:00","timeZone":"America/Los_Angeles"}}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{
+				"notifyHours": map[string]any{"from": "21:00", "until": "06:00", "timeZone": "America/Los_Angeles"}}},
+		{"change clears hours", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"notifyAnyTime":true}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{"notifyAnyTime": true}},
+		{"change with notifyAnyTime false keeps hours", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"teamKey":"draco","notifyAnyTime":false}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{"teamKey": "draco"}},
+		{"change with null hours keeps them", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"teamKey":"draco","notifyHours":null}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{"teamKey": "draco"}},
+		{"a zone with a sign and a hyphen", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"00:00","until":"23:59","timeZone":"Etc/GMT+5"}}`, "ruleId", abtRuleID),
+			http.StatusOK, "update", abtRuleID, map[string]any{
+				"notifyHours": map[string]any{"from": "00:00", "until": "23:59", "timeZone": "Etc/GMT+5"}}},
 		// 0152 makes a key from the lower-cased name, spaces kept.
 		{"a team key with a space", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
 			caseAlertRequest(http.MethodPatch, "/x", `{"teamKey":"team draco"}`, "ruleId", abtRuleID),
@@ -205,6 +248,33 @@ func TestABTAlertRules_RefusesBadRequestsBeforeEntityService(t *testing.T) {
 				`{"kind":"d"},{"kind":"e"},{"kind":"f"},{"kind":"g"},{"kind":"h"},{"kind":"i"}]}`, "ruleId", abtRuleID)},
 		{"an option without a kind", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
 			caseAlertRequest(http.MethodPatch, "/x", `{"options":[{"severities":["S0"]}]}`, "ruleId", abtRuleID)},
+		{"hours with a time past 23:59", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"06:00","until":"24:00","timeZone":"Asia/Colombo"}}`, "ruleId", abtRuleID)},
+		{"hours not in HH:MM", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"6:00","until":"21:00","timeZone":"Asia/Colombo"}}`, "ruleId", abtRuleID)},
+		{"hours with seconds", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.CreateABTAlertRule },
+			caseAlertRequest(http.MethodPost, "/x", `{"teamKey":"draco","options":[{"kind":"case_new"}],`+
+				`"webhookUrl":"`+abtTestWebhook+`","notifyHours":{"from":"06:00:00","until":"21:00","timeZone":"UTC"}}`)},
+		{"hours that start and end together", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"06:00","until":"06:00","timeZone":"Asia/Colombo"}}`, "ruleId", abtRuleID)},
+		{"hours without a zone", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"notifyHours":{"from":"06:00","until":"21:00"}}`, "ruleId", abtRuleID)},
+		{"a zone with a space", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia Colombo"}}`, "ruleId", abtRuleID)},
+		{"a zone too long", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x",
+				`{"notifyHours":{"from":"06:00","until":"21:00","timeZone":"`+strings.Repeat("A", 65)+`"}}`, "ruleId", abtRuleID)},
+		{"hours that are a string", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"notifyHours":"06:00-21:00"}`, "ruleId", abtRuleID)},
+		{"notifyAnyTime that is not a boolean", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"notifyAnyTime":"true"}`, "ruleId", abtRuleID)},
+		{"hours and any time together", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
+			caseAlertRequest(http.MethodPatch, "/x", `{"notifyAnyTime":true,`+
+				`"notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo"}}`, "ruleId", abtRuleID)},
 		{"too many SLA levels", func(h *ABTAlertRulesHandler) http.HandlerFunc { return h.UpdateABTAlertRule },
 			caseAlertRequest(http.MethodPatch, "/x",
 				`{"options":[{"kind":"case_sla","slaLevels":[25,50,90,100]}]}`, "ruleId", abtRuleID)},
@@ -292,6 +362,23 @@ func TestABTAlertRules_NoABTWithATeamNamesTheReason(t *testing.T) {
 	}
 	if fake.op != "" {
 		t.Errorf("entity-service was called (%s)", fake.op)
+	}
+}
+
+// Refused hours name what is wrong, in this backend's own words.
+func TestABTAlertRules_HoursNameTheReason(t *testing.T) {
+	cases := []struct{ body, want string }{
+		{`{"notifyHours":{"from":"06:00","until":"06:00","timeZone":"Asia/Colombo"}}`, "not the same time"},
+		{`{"notifyAnyTime":true,"notifyHours":{"from":"06:00","until":"21:00","timeZone":"Asia/Colombo"}}`, "not both"},
+	}
+	for _, tc := range cases {
+		fake := &fakeABTAlertRuleClient{}
+		rec := httptest.NewRecorder()
+		NewABTAlertRulesHandler(fake).UpdateABTAlertRule(rec,
+			caseAlertRequest(http.MethodPatch, "/x", tc.body, "ruleId", abtRuleID))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) || fake.op != "" {
+			t.Errorf("%s: got %d %s (entity called %q), want 400 naming %q", tc.body, rec.Code, rec.Body.String(), fake.op, tc.want)
+		}
 	}
 }
 
